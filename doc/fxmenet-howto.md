@@ -79,6 +79,16 @@ Taps: under FxmeNet the server enables and disables the source's taps itself
 - **Call `net.notifyStateChanged()`** when state that is not a parameter
   changes (an IR loaded, a file chosen). FxmeNet then copies the whole state
   to the server. Parameters need nothing.
+- **Send what the editor triggers** (neither a parameter nor state: a
+  click that strikes, a button that fires a one-shot) as an event. A
+  mirror never processes, so writing it into a mailbox there does nothing.
+  `net.postEvent (data, size)` queues it for the source and returns true
+  in a mirror; elsewhere it returns false and the caller does what it did
+  before. The source receives it in `net.onEvent`, on a host thread (not
+  the audio thread): store it the way the editor did (atomics). The bytes
+  are the plugin's own, at most 64 KiB queued; `fxme::net::ByteWriter` and
+  `ByteReader` write and read them. Needs ABI 2 (FxmeTools 2026-11-27) on
+  both sides; FxmeNet carries events at the client's 50 Hz poll.
 - **Keep the editor reading atomics and taps**, never DSP internals (a
   filter's coefficient array, a vector the audio thread resizes). That is the
   house style anyway, and the one thing that makes a port expensive when it is

@@ -11,6 +11,21 @@ project after a break.
 
 ---
 
+## FxmeNet ABI 2: events from the mirror to the source (2026-11-27)
+
+Additive. **No consumer action** for a plugin that has nothing to send.
+`net/NetAbi.h`: `abiVersion` is 2; `INetPlugin` gains `readEvents` (mirror)
+and `writeEvents` (source), appended after `getStateChangeCount`. A host
+calls them only when `getAbiVersion() >= 2`, so plugins built against
+version 1 keep working. `net/NetBridge.h`: `postEvent (data, size)` queues
+an event in a mirror (false elsewhere: act locally), `onEvent` receives it
+on the source, on a host thread. For editor actions that are neither
+parameters nor state, such as a click striking ModalDish's plate. See
+`doc/fxmenet-howto.md`, section 3.
+
+A plugin rebuilt against this version is not affected otherwise: its
+vtable gains two entries at the end.
+
 ## `melody::ParameterInfo::help` (2026-11-20)
 
 - A sentence or two on what a maker's setting does, for a window's tooltip; `phrase` fills it for

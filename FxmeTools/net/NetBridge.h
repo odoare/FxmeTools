@@ -33,6 +33,26 @@
       - net.notifyStateChanged(): call it when state that is not a parameter
         changes (an IR loaded, a file chosen), so FxmeNet copies the whole
         state across.
+      - net.postEvent() / net.onEvent: something the editor triggers that is
+        neither a parameter nor state (a click striking a plate). In a mirror
+        postEvent() queues it for the source, whose onEvent receives it;
+        elsewhere it returns false and the caller acts locally:
+
+            void MyProcessor::strike (float x)
+            {
+                std::vector<std::uint8_t> e;
+                fxme::net::ByteWriter w (e);
+                w.f32 (x);
+                if (! net.postEvent (e.data(), e.size()))
+                    strikeMailbox.store (x);          // not a mirror: as before
+            }
+            // constructor
+            net.onEvent = [this] (const std::uint8_t* d, std::size_t n)
+            {
+                fxme::net::ByteReader r (d, n);
+                const float x = r.f32();
+                if (r.ok()) strikeMailbox.store (x);
+            };
 
     How the host finds it: FxmeNet asks the plugin's VST3 component for the
     interface fxme::net::netPluginIid; this class answers through
@@ -61,6 +81,7 @@
 
 #include <atomic>
 #include <cstring>
+#include <functional>
 #include <mutex>
 #include <vector>
 
@@ -74,6 +95,8 @@ public:
 
     /** Register the editor's meters, taps and values here (constructor). */
     TelemetryRegistry& telemetry() noexcept     { return registry; }
+    /** For const getters reading scalar() on a mirror. */
+    const TelemetryRegistry& telemetry() const noexcept { return registry; }
 
     Role getRole() const noexcept               { return role.load(); }
     bool isMirror() const noexcept              { return getRole() == Role::mirror; }
@@ -81,6 +104,34 @@ public:
 
     /** Non-parameter state changed: FxmeNet will copy the whole state. */
     void notifyStateChanged() noexcept          { stateChanges.fetch_add (1); }
+
+    //==============================================================================
+    /** Mirror: queues an event (at most maxEventSize bytes, the plugin's own
+        format) for the source's onEvent. Any thread but the audio thread.
+        Returns false, queuing nothing, when this instance is not a mirror
+        (the caller then acts locally, as without FxmeNet) or when the queue
+        is full (the host stopped reading). */
+    bool postEvent (const void* data, std::size_t size)
+    {
+        if (! isMirror() || size > maxEventSize)
+            return false;
+
+        const std::lock_guard<std::mutex> lock (eventLock);
+        if (events.size() + 2 + size > maxQueuedEventBytes)
+            return false;
+        ByteWriter w (events);
+        w.u16 ((std::uint16_t) size);
+        w.bytes (data, size);
+        return true;
+    }
+
+    /** Source: receives the mirror's events, one call per event, in the
+        order they were posted, on a thread of the host (not the audio
+        thread). Set it in the constructor, before the host can call. */
+    std::function<void (const std::uint8_t* data, std::size_t size)> onEvent;
+
+    static constexpr std::size_t maxEventSize = 0xffff;
+    static constexpr std::size_t maxQueuedEventBytes = 1u << 16;
 
     /** Answers the FxmeNet interface id; for plugins with their own
         VST3ClientExtensions to forward to. Returns 0 (kResultOk) on a match. */
@@ -183,6 +234,41 @@ private:
             return bridge.stateChanges.load();
         }
 
+        std::int32_t FXME_NET_API readEvents (std::uint8_t* dest, std::int32_t capacity) override
+        {
+            const std::lock_guard<std::mutex> lock (bridge.eventLock);
+            const auto result = copyOut (bridge.events, dest, capacity);
+            if (result >= 0)
+                bridge.events.clear();
+            return result;
+        }
+
+        std::int32_t FXME_NET_API writeEvents (const std::uint8_t* src, std::int32_t size) override
+        {
+            if (! bridge.isSource() || size < 0 || (src == nullptr && size > 0))
+                return resultInvalid;
+
+            // Parsed whole before anything is delivered, so a damaged buffer
+            // delivers nothing rather than its first half.
+            std::vector<std::pair<const std::uint8_t*, std::size_t>> parsed;
+            ByteReader r (src, (std::size_t) size);
+            while (r.ok() && r.remaining() > 0)
+            {
+                const std::size_t n = r.u16();
+                const auto* p = r.take (n);
+                if (p != nullptr)
+                    parsed.emplace_back (p, n);
+            }
+            if (! r.ok())
+                return resultInvalid;
+
+            const std::lock_guard<std::mutex> lock (bridge.eventLock);
+            if (bridge.onEvent)
+                for (auto& [p, n] : parsed)
+                    bridge.onEvent (p, n);
+            return resultOk;
+        }
+
     private:
         static std::int32_t copyOut (const std::vector<std::uint8_t>& bytes,
                                      std::uint8_t* dest, std::int32_t capacity)
@@ -205,6 +291,11 @@ private:
     // make a second caller safe, never the audio thread (it is not involved).
     std::mutex sourceLock, mirrorLock;
     std::vector<std::uint8_t> pending;
+
+    // Mirror: events queued by postEvent, framed (u16 size, bytes). Source:
+    // the same lock keeps two delivering threads in order.
+    std::mutex eventLock;
+    std::vector<std::uint8_t> events;
 
     Api api { *this };
 

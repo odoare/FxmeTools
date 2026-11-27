@@ -20,7 +20,8 @@
     layout being the same on both sides, exactly as VST3 itself does.
 
     Versioning: methods are only ever appended. A host checks getAbiVersion()
-    before calling anything added after version 1.
+    before calling anything added after version 1: a plugin built against an
+    older version has no entry for it in its vtable.
 
     Author: Olivier Doaré, github.com/odoare
     Licenced under the GNU LGPL Version 3.0
@@ -41,7 +42,7 @@
 namespace fxme::net
 {
 
-constexpr std::uint32_t abiVersion = 1;
+constexpr std::uint32_t abiVersion = 2;
 
 /** The interface id, compared as 16 raw bytes. Never change it. */
 alignas (4) constexpr char netPluginIid[16] = {
@@ -106,6 +107,23 @@ public:
     /** Counts the plugin's notifyStateChanged() calls: a host polling it sees
         a change of non-parameter state and resynchronises the whole state. */
     virtual std::uint32_t FXME_NET_API getStateChangeCount() = 0;
+
+    //==============================================================================
+    // Version 2 (2026-11-27): events, from the mirror's editor to the source.
+    // Something the editor triggers that is neither a parameter nor state (a
+    // click striking a plate). The bytes are the plugin's own (NetBridge
+    // frames them); the host only carries them, in order, from the mirror's
+    // readEvents to the source's writeEvents.
+
+    /** Mirror: moves the events queued since the last call into `dest`.
+        Returns the bytes written (0: none queued), or minus the size needed
+        when `capacity` is too small (nothing taken, the queue is kept). */
+    virtual std::int32_t FXME_NET_API readEvents (std::uint8_t* dest, std::int32_t capacity) = 0;
+
+    /** Source: delivers bytes a mirror's readEvents returned. Any thread but
+        the audio thread. resultInvalid when they do not parse (nothing
+        delivered) or this instance is not a source. */
+    virtual std::int32_t FXME_NET_API writeEvents (const std::uint8_t* src, std::int32_t size) = 0;
 
 protected:
     ~INetPlugin() = default;
