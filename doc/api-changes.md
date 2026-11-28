@@ -11,6 +11,17 @@ project after a break.
 
 ---
 
+## `tests/`: doctest 2.5.3 (2026-11-28)
+
+Only for a project that builds FxmeTools' own tests (`add_subdirectory
+(${FXMETOOLS_DIR}/tests ...)`, TeAr alone, with `TEAR_BUILD_TESTS`): doctest
+is fetched at `v2.5.3` instead of `v2.4.11`, whose
+`cmake_minimum_required(VERSION 3.0)` CMake 4 refuses to configure. Same
+`doctest::doctest` target and header layout; `FxmeToolsTests` and TeAr's
+`TeArStateTests` pass unchanged. TeAr gets it when its FxmeTools pin moves
+past this commit; until then, `-DCMAKE_POLICY_VERSION_MINIMUM=3.5` works
+around it.
+
 ## FxmeNet ABI 2: events from the mirror to the source (2026-11-27)
 
 Additive. **No consumer action** for a plugin that has nothing to send.

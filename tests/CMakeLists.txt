@@ -7,12 +7,14 @@ cmake_minimum_required(VERSION 3.22)
 # (after add_subdirectory(JUCE)), e.g.:
 #     add_subdirectory(Source/libs/FxmeTools/tests)
 
-# doctest — header-only test framework, fetched at configure time
+# doctest — header-only test framework, fetched at configure time.
+# 2.5 or later: 2.4.x declares cmake_minimum_required(VERSION 3.0), which
+# CMake 4 refuses to configure.
 include(FetchContent)
 FetchContent_Declare(
     doctest
     GIT_REPOSITORY https://github.com/doctest/doctest.git
-    GIT_TAG        v2.4.11
+    GIT_TAG        v2.5.3
     GIT_SHALLOW    TRUE
 )
 FetchContent_MakeAvailable(doctest)
