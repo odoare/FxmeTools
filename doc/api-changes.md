@@ -11,6 +11,16 @@ project after a break.
 
 ---
 
+## New: `util/LatestValue.h` (core) (2026-11-29)
+
+Additive, **no consumer action**. `fxme::LatestValue<T>`: a wait-free triple
+buffer handing the latest value of a trivially copyable `T` from one thread to
+another (`write` on one side, `read` on the other: true when a value was
+written since the last read, never a torn mix of two writes). For snapshots of
+audio-thread state that an editor redraws at its own rate. First user:
+VocalSynth (vocal-tract contours, audio thread to the tract view). Test:
+`core/tests/CoreLatestValueTests.cpp` (two threads, 500 000 writes).
+
 ## `tests/`: doctest 2.5.3 (2026-11-28)
 
 Only for a project that builds FxmeTools' own tests (`add_subdirectory

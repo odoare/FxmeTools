@@ -203,3 +203,12 @@ target_compile_options(FxmeCoreMpeTests PRIVATE
     $<$<CXX_COMPILER_ID:MSVC>:/W4>
     $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-Wall -Wextra -Wconversion -Wshadow>)
 add_test(NAME FxmeCoreMpeTests COMMAND FxmeCoreMpeTests)
+
+# ── LatestValue (util/LatestValue.h): the triple buffer, across two threads ─
+find_package(Threads REQUIRED)
+add_executable(FxmeCoreLatestValueTests CoreLatestValueTests.cpp)
+target_link_libraries(FxmeCoreLatestValueTests PRIVATE FxmeCore Threads::Threads)
+target_compile_options(FxmeCoreLatestValueTests PRIVATE
+    $<$<CXX_COMPILER_ID:MSVC>:/W4>
+    $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-Wall -Wextra -Wconversion -Wshadow>)
+add_test(NAME FxmeCoreLatestValueTests COMMAND FxmeCoreLatestValueTests)
