@@ -26,6 +26,11 @@
     colour. Every column is then normalised to the loudest bin of all the
     traces, so their relative levels stay comparable.
 
+    The background is black by default, where the hues add up like light.
+    setBackgroundColour() with a light colour turns the rendering around for
+    light interfaces: the background is the paper and each trace darkens it
+    towards its colour like ink, two loud traces mixing into a darker one.
+
     Mouse: vertical drag adjusts the contrast. Message thread only (the tap's
     push() side excepted).
 
@@ -109,6 +114,17 @@ public:
     }
     juce::Colour getColour() const noexcept     { return colour; }
 
+    /** Colour behind the traces. A light one (perceived brightness above
+        one half) switches to the ink-on-paper rendering described in the
+        header. Only new columns follow: clear() the history to restart in the
+        new colour. */
+    void setBackgroundColour (juce::Colour c)
+    {
+        background = c;
+        repaint();
+    }
+    juce::Colour getBackgroundColour() const noexcept { return background; }
+
     /** Exponent applied to the normalised magnitude: below 1 brings up the
         quiet bins, above 1 keeps only the strongest ones. */
     void setContrast (float newContrast)        { contrast = juce::jlimit (0.1f, 2.0f, newContrast); }
@@ -138,7 +154,7 @@ public:
     //==========================================================================
     void paint (juce::Graphics& g) override
     {
-        g.setColour (juce::Colours::black);
+        g.setColour (background);
         g.fillRoundedRectangle (getLocalBounds().reduced (5).toFloat(), 10.0f);
         g.drawImage (image, getLocalBounds().reduced (10).toFloat());
     }
@@ -208,6 +224,7 @@ private:
         maxLevel = juce::jmax (maxLevel, 1.0e-5f);
 
         juce::Image::BitmapData bitmap { image, right, 0, 1, height, juce::Image::BitmapData::writeOnly };
+        const bool lightBackground = background.getPerceivedBrightness() > 0.5f;
 
         // Row 0 is the top of the image, i.e. the highest frequency. The skew
         // gives the low end most of the rows, as the original did.
@@ -216,17 +233,29 @@ private:
             const float skewed = 1.0f - std::exp (std::log ((float) y / (float) height) * 0.2f);
             const int bin = juce::jlimit (0, numBins, (int) (skewed * (float) numBins / frequencyZoom));
 
-            // A single trace is exactly the original rendering; several add
-            // their colours channel by channel.
-            float r = 0.0f, g = 0.0f, b = 0.0f;
+            // On a dark background, a single trace over black is exactly the
+            // original rendering; several add their colours channel by
+            // channel. On a light one each trace multiplies the paper towards
+            // its colour.
+            float r = background.getFloatRed(), g = background.getFloatGreen(), b = background.getFloatBlue();
             for (size_t t = 0; t < traces.size(); ++t)
             {
                 const float m = magnitudes[t * (size_t) (numBins + 1) + (size_t) bin];
                 const float level = std::pow (juce::jlimit (0.0f, 1.0f, m / maxLevel), contrast);
-                const auto c = traces[t].colour.withBrightness (level);
-                r += c.getFloatRed();
-                g += c.getFloatGreen();
-                b += c.getFloatBlue();
+                const auto& tc = traces[t].colour;
+                if (lightBackground)
+                {
+                    r *= 1.0f - level * (1.0f - tc.getFloatRed());
+                    g *= 1.0f - level * (1.0f - tc.getFloatGreen());
+                    b *= 1.0f - level * (1.0f - tc.getFloatBlue());
+                }
+                else
+                {
+                    const auto c = tc.withBrightness (level);
+                    r += c.getFloatRed();
+                    g += c.getFloatGreen();
+                    b += c.getFloatBlue();
+                }
             }
             bitmap.setPixelColour (0, y, juce::Colour::fromFloatRGBA (juce::jmin (1.0f, r),
                                                                        juce::jmin (1.0f, g),
@@ -245,6 +274,7 @@ private:
     std::int64_t lastColumnAt = 0;
 
     juce::Colour colour { juce::Colours::green };
+    juce::Colour background { juce::Colours::black };
     float contrast = 1.0f;
     float frequencyZoom = 1.0f;
 
