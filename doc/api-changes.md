@@ -21,6 +21,29 @@ audio-thread state that an editor redraws at its own rate. First user:
 VocalSynth (vocal-tract contours, audio thread to the tract view). Test:
 `core/tests/CoreLatestValueTests.cpp` (two threads, 500 000 writes).
 
+## FxmeNet telemetry: stereo taps and blocks of floats (2026-12-09)
+
+Additive. **No consumer action.** Two kinds of telemetry channel, for plugins whose
+editor shows more than meters (first user: Camshaft).
+
+- `TelemetryRegistry::addTap (name, StereoTap&)`: a stereo scope or vectorscope,
+  streamed frame by frame as the other taps are (left, then right, at most
+  `maxTapSamplesPerFrame` frames a tick). `StereoTap` gained the remote-metering pair
+  `setEnabled` / `isEnabled` (the source's registry enables it while its editor shows;
+  **enabled from the start**, so a plugin that does not use FxmeNet sees no change)
+  and `readSince (from, destL, destR, maxCount)`.
+- `TelemetryRegistry::addBlock (name, count, read, write)`: `count` floats (at most
+  `maxBlockFloats`, 16384) in one channel; `read (float* dest)` fills them on the
+  source, `write (const float* src)` stores them on the mirror. Each channel costs
+  a 12-byte header in every frame, so a display with a thousand values
+  (Camshaft's voice ranges, curve playheads, modulated knob values) goes as one
+  block, not a thousand scalars.
+- `ChannelKind::stereoTap = 6`, `block = 7`; same codec version: a reader skips a
+  kind it does not know, as before. A stereo tap costs 8 bytes a frame (a mono
+  signal too: the same samples go twice), 384 kB a second at 48 kHz for each
+  tap: register only what the editor shows.
+- Tests: `core/tests/CoreNetTelemetryTests.cpp` (StereoTap, Block).
+
 ## `tests/`: doctest 2.5.3 (2026-11-28)
 
 Only for a project that builds FxmeTools' own tests (`add_subdirectory

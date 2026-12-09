@@ -33,6 +33,15 @@
     since I last asked"): the source takes at each frame, the mirror keeps the
     highest value received until its own editor takes it.
 
+    addBlock() carries many floats in one channel (each channel costs a
+    12-byte header in every frame, so a display of a thousand values would
+    cost twelve kilobytes a frame as single channels): a function copies the
+    values out on the source, another stores them back on the mirror.
+
+        telemetry.addBlock ("voices", 96,
+                            [this] (float* out) { for (...) out[i] = voice[i].pos.load(); },
+                            [this] (const float* in) { for (...) voice[i].pos.store (in[i]); });
+
     Threads. serialise() and setActive() run on one non-audio thread of the
     source (the server's telemetry pump), apply() on one non-audio thread of
     the mirror; they read and write the objects exactly the way an editor
@@ -49,6 +58,7 @@
 
 #include <FxmeTools/net/TelemetryCodec.h>
 #include <FxmeTools/dsp/SpectrumTap.h>
+#include <FxmeTools/dsp/StereoTap.h>
 #include <FxmeTools/dsp/VuMeter.h>
 #include <FxmeTools/dsp/WaveformTap.h>
 #include <FxmeTools/util/StringRef.h>
@@ -71,6 +81,9 @@ public:
     /** Most tap samples one frame carries per tap. At 30 frames/s a 48 kHz tap
         needs 1600; the rest is room to catch up after a late frame. */
     static constexpr int maxTapSamplesPerFrame = 8192;
+
+    /** Most floats one addBlock() channel carries. */
+    static constexpr int maxBlockFloats = 16384;
 
     TelemetryRegistry() = default;
 
@@ -131,6 +144,37 @@ public:
         return c != nullptr;
     }
 
+    /** A stereo tap (a scope, a vectorscope), streamed frame by frame while
+        active, as the other taps are. */
+    bool addTap (StringRef name, StereoTap& tap)
+    {
+        auto* c = add (name, ChannelKind::stereoTap);
+        if (c != nullptr)
+            c->stereoTap = &tap;
+        return c != nullptr;
+    }
+
+    /** `count` floats (at most maxBlockFloats) in one channel: `read` fills
+        them on the source (a non-audio thread, as a getter of addScalar),
+        `write` receives them on the mirror (a non-audio thread: store into
+        atomics, as addValue does). Both are always called with `count`
+        floats; a frame of another size is ignored. */
+    bool addBlock (StringRef name, int count,
+                   std::function<void (float* dest)> read,
+                   std::function<void (const float* source)> write)
+    {
+        if (count <= 0 || count > maxBlockFloats)
+            return false;
+        auto* c = add (name, ChannelKind::block);
+        if (c != nullptr)
+        {
+            c->blockCount = count;
+            c->blockRead = std::move (read);
+            c->blockWrite = std::move (write);
+        }
+        return c != nullptr;
+    }
+
     int getNumChannels() const noexcept    { return (int) channels.size(); }
 
     //==============================================================================
@@ -154,6 +198,11 @@ public:
             {
                 c.waveformTap->setEnabled (shouldBeActive);
                 c.cursor = c.waveformTap->getTotalPushed();
+            }
+            if (c.stereoTap != nullptr)
+            {
+                c.stereoTap->setEnabled (shouldBeActive);
+                c.cursor = c.stereoTap->getTotalPushed();
             }
         }
     }
@@ -212,6 +261,32 @@ public:
                     w.u64 ((std::uint64_t) (c.cursor - n));
                     w.u32 ((std::uint32_t) n);
                     for (int i = 0; i < n; ++i)
+                        w.f32 (scratch[(std::size_t) i]);
+                    break;
+                }
+
+                case ChannelKind::stereoTap:
+                {
+                    int n = 0;
+                    if (active && c.stereoTap != nullptr)
+                        n = c.stereoTap->readSince (c.cursor, scratch.data(),
+                                                    scratch.data() + maxTapSamplesPerFrame, maxTapSamplesPerFrame);
+                    w.u64 ((std::uint64_t) (c.cursor - n));
+                    w.u32 ((std::uint32_t) n);
+                    for (int i = 0; i < n; ++i)
+                        w.f32 (scratch[(std::size_t) i]);
+                    for (int i = 0; i < n; ++i)
+                        w.f32 (scratch[(std::size_t) (maxTapSamplesPerFrame + i)]);
+                    break;
+                }
+
+                case ChannelKind::block:
+                {
+                    std::fill_n (scratch.begin(), c.blockCount, 0.0f);
+                    if (c.blockRead)
+                        c.blockRead (scratch.data());
+                    w.u32 ((std::uint32_t) c.blockCount);
+                    for (int i = 0; i < c.blockCount; ++i)
                         w.f32 (scratch[(std::size_t) i]);
                     break;
                 }
@@ -329,6 +404,37 @@ public:
                         c->waveformTap->push (scratch.data(), n);
                     break;
                 }
+
+                case ChannelKind::stereoTap:
+                {
+                    p.u64();
+                    const auto n = (int) p.u32();
+                    const auto* samples = p.take ((std::size_t) n * 8);
+                    if (samples == nullptr || n > maxTapSamplesPerFrame || c->stereoTap == nullptr)
+                        break;
+                    ByteReader s (samples, (std::size_t) n * 8);
+                    for (int k = 0; k < n; ++k)
+                        scratch[(std::size_t) k] = s.f32();
+                    for (int k = 0; k < n; ++k)
+                        scratch[(std::size_t) (maxTapSamplesPerFrame + k)] = s.f32();
+                    c->stereoTap->push (scratch.data(), scratch.data() + maxTapSamplesPerFrame, n);
+                    break;
+                }
+
+                case ChannelKind::block:
+                {
+                    const auto n = (int) p.u32();
+                    if (n != c->blockCount || ! c->blockWrite)
+                        break;
+                    const auto* values = p.take ((std::size_t) n * 4);
+                    if (values == nullptr)
+                        break;
+                    ByteReader s (values, (std::size_t) n * 4);
+                    for (int k = 0; k < n; ++k)
+                        scratch[(std::size_t) k] = s.f32();
+                    c->blockWrite (scratch.data());
+                    break;
+                }
             }
         }
         return r.ok();
@@ -367,6 +473,11 @@ private:
         std::function<float()> function;
         SpectrumTap* spectrumTap = nullptr;
         WaveformTap* waveformTap = nullptr;
+        StereoTap* stereoTap = nullptr;
+
+        int blockCount = 0;                               // block
+        std::function<void (float*)> blockRead;           // block, source side
+        std::function<void (const float*)> blockWrite;    // block, mirror side
 
         std::int64_t cursor = 0;                          // taps, source side
         std::unique_ptr<std::atomic<float>> received;     // scalar and peak, mirror side
@@ -378,6 +489,8 @@ private:
             : id (other.id), kind (other.kind), name (std::move (other.name)),
               meter (other.meter), value (other.value), function (std::move (other.function)),
               spectrumTap (other.spectrumTap), waveformTap (other.waveformTap),
+              stereoTap (other.stereoTap), blockCount (other.blockCount),
+              blockRead (std::move (other.blockRead)), blockWrite (std::move (other.blockWrite)),
               cursor (other.cursor), received (std::move (other.received)),
               fresh (other.fresh.load()), lastTaken (other.lastTaken) {}
     };
@@ -395,8 +508,9 @@ private:
         c.name = name.str();
         if (kind == ChannelKind::scalar || kind == ChannelKind::peak)
             c.received = std::make_unique<std::atomic<float>> (0.0f);
-        if (kind == ChannelKind::tap && scratch.empty())
-            scratch.assign ((std::size_t) maxTapSamplesPerFrame, 0.0f);
+        if ((kind == ChannelKind::tap || kind == ChannelKind::stereoTap || kind == ChannelKind::block)
+             && scratch.empty())
+            scratch.assign ((std::size_t) 2 * maxTapSamplesPerFrame, 0.0f);   // a stereo tap's two sides
 
         channels.push_back (std::move (c));
         return &channels.back();
@@ -419,7 +533,7 @@ private:
     }
 
     std::vector<Channel> channels;
-    std::vector<float> scratch;   // one tap's samples, either side
+    std::vector<float> scratch;   // one tap's samples (a stereo tap's two sides), or a block's floats
     bool active = false;
 
     TelemetryRegistry (const TelemetryRegistry&) = delete;

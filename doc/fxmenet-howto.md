@@ -52,6 +52,8 @@ skips names it does not know, so renaming one breaks only that channel).
 | :--- | :--- | :--- |
 | an `fxme::VuMeter` | `addMeter (name, meter)` | RMS and peak follow; the held max accumulates until the editor's own `resetMax()` |
 | an `fxme::SpectrumTap` or `fxme::WaveformTap` | `addTap (name, tap)` | the samples are pushed into the mirror's tap, so `snapshot()` and the analyzers work unchanged |
+| an `fxme::StereoTap` (scope, vectorscope) | `addTap (name, tap)` | the same, left and right kept aligned. About 384 kB a second per tap at 48 kHz: register what the editor shows, no more |
+| many atomics read together (a voice display) | `addBlock (name, count, read, write)` | `write` stores the floats back into the same atomics, so the editor reads them unchanged. One channel instead of `count` (12 bytes of header each, every frame) |
 | a `std::atomic<float>` | `addValue (name, atomic)` | stored into the same atomic |
 | a function that computes a value | `addScalar (name, getter)` | the getter returns `net.telemetry().scalar (name)` when `net.isMirror()` |
 | a read-and-reset function ("peak since last asked") | `addPeak (name, takeFunction)` | the function returns `net.telemetry().takePeak (name)` when `net.isMirror()` |

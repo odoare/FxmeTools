@@ -18,6 +18,7 @@
 #include <FxmeTools/net/TelemetryCodec.h>
 #include <FxmeTools/net/TelemetryRegistry.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstdint>
@@ -279,6 +280,117 @@ int main()
     }
 
     //--------------------------------------------------------------------------
+    std::printf ("StereoTap\n");
+    {
+        fxme::StereoTap tap, twin;
+        tap.prepare (4096);
+        twin.prepare (4096);
+
+        TelemetryRegistry source, mirror;
+        source.addTap ("scope", tap);
+        mirror.addTap ("scope", twin);
+
+        // Enabled from the start, and disabled while no editor is shown.
+        CHECK (tap.isEnabled());
+        source.setActive (true);
+        CHECK (tap.isEnabled());
+        source.setActive (false);
+        CHECK (! tap.isEnabled());
+        tap.push (0.5f, 0.5f);
+        CHECK (tap.getTotalPushed() == 0);
+        source.setActive (true);
+
+        // Left and right stay aligned, and distinct.
+        auto left = ramp (0, 1500), right = ramp (10000, 1500);
+        tap.push (left.data(), right.data(), 1500);
+        CHECK (transfer (source, mirror));
+        CHECK (twin.getTotalPushed() == 1500);
+
+        std::vector<float> l (1500), r (1500);
+        twin.snapshot (l.data(), r.data(), 1500);
+        bool same = true;
+        for (int i = 0; i < 1500; ++i)
+            same = same && l[(std::size_t) i] == left[(std::size_t) i] && r[(std::size_t) i] == right[(std::size_t) i];
+        CHECK (same);
+
+        // Nothing new: nothing pushed on the mirror.
+        CHECK (transfer (source, mirror));
+        CHECK (twin.getTotalPushed() == 1500);
+
+        // A mono signal (the same pointer twice) arrives on both sides.
+        tap.push (left.data(), nullptr, 100);
+        CHECK (transfer (source, mirror));
+        twin.snapshot (l.data(), r.data(), 100);
+        CHECK (l[99] == r[99] && l[99] == left[99]);
+
+        fxme::StereoTap unprepared;
+        std::int64_t from = 0;
+        float sinkL[4], sinkR[4];
+        CHECK (unprepared.readSince (from, sinkL, sinkR, 4) == 0);
+
+        // readSince skips what the ring may be overwriting.
+        fxme::StereoTap small;
+        small.prepare (64);
+        auto big = ramp (0, 1000);
+        small.push (big.data(), big.data(), 1000);
+        std::int64_t cursor = 0;
+        std::vector<float> outL (64), outR (64);
+        const int n = small.readSince (cursor, outL.data(), outR.data(), 64);
+        CHECK (n == 32);
+        CHECK (cursor == 1000);
+        CHECK (outL[0] == 968.0f && outL[31] == 999.0f);
+    }
+
+    //--------------------------------------------------------------------------
+    std::printf ("Block\n");
+    {
+        std::vector<std::atomic<float>> a (6), twinA (6);
+        std::atomic<int> count { 0 }, twinCount { 0 };
+        for (std::size_t i = 0; i < a.size(); ++i)
+            a[i].store ((float) i * 0.25f);
+        count.store (42);
+
+        auto reader = [&] (float* out)
+        {
+            for (std::size_t i = 0; i < a.size(); ++i)
+                out[i] = a[i].load();
+            out[6] = (float) count.load();
+        };
+        auto writer = [&] (const float* in)
+        {
+            for (std::size_t i = 0; i < twinA.size(); ++i)
+                twinA[i].store (in[i]);
+            twinCount.store ((int) in[6]);
+        };
+
+        TelemetryRegistry source, mirror;
+        CHECK (source.addBlock ("display", 7, reader, [] (const float*) {}));
+        CHECK (mirror.addBlock ("display", 7, [] (float*) {}, writer));
+        CHECK (! source.addBlock ("empty", 0, reader, writer));
+        CHECK (! source.addBlock ("huge", TelemetryRegistry::maxBlockFloats + 1, reader, writer));
+        CHECK (! source.addBlock ("display", 7, reader, writer));   // names are unique
+
+        CHECK (transfer (source, mirror));
+        CHECK (twinA[3].load() == 0.75f && twinA[5].load() == 1.25f);
+        CHECK (twinCount.load() == 42);
+
+        // A block of another size on the mirror is ignored, not misread.
+        std::atomic<int> calls { 0 };
+        TelemetryRegistry other;
+        other.addBlock ("display", 5, [] (float*) {}, [&] (const float*) { ++calls; });
+        CHECK (transfer (source, other));
+        CHECK (calls.load() == 0);
+
+        // The biggest block fits a frame.
+        TelemetryRegistry bigSource, bigMirror;
+        std::vector<float> big (TelemetryRegistry::maxBlockFloats, 1.0f), got (big.size(), 0.0f);
+        bigSource.addBlock ("big", (int) big.size(), [&] (float* out) { std::copy (big.begin(), big.end(), out); }, [] (const float*) {});
+        bigMirror.addBlock ("big", (int) big.size(), [] (float*) {}, [&] (const float* in) { std::copy (in, in + got.size(), got.begin()); });
+        CHECK (transfer (bigSource, bigMirror));
+        CHECK (got.front() == 1.0f && got.back() == 1.0f);
+    }
+
+    //--------------------------------------------------------------------------
     std::printf ("Version skew, bad frames, schema\n");
     {
         std::atomic<float> a { 1.0f }, b { 2.0f }, twinB { 0.0f };
@@ -320,7 +432,7 @@ int main()
     //--------------------------------------------------------------------------
     std::printf ("ABI\n");
     {
-        CHECK (abiVersion == 1);
+        CHECK (abiVersion == 2);   // 2: events, mirror to source (2026-11-27)
         CHECK (sizeof (netPluginIid) == 16);
         CHECK ((int) Role::local == 0 && (int) Role::source == 1 && (int) Role::mirror == 2);
     }

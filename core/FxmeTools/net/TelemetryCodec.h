@@ -23,6 +23,10 @@
                                               max taken since the last frame)
         value, scalar, peak   f32
         tap     u64 index of the first sample, u32 count, f32 x count
+        stereoTap
+                u64 index of the first frame, u32 count, f32 x count (left),
+                f32 x count (right)
+        block   u32 count, f32 x count
 
     Schema (sent once, describes the channels; version 1):
 
@@ -61,7 +65,9 @@ enum class ChannelKind : std::uint8_t
     value  = 2,
     scalar = 3,
     peak   = 4,
-    tap    = 5
+    tap    = 5,
+    stereoTap = 6,
+    block     = 7
 };
 
 /** The wire id of a channel name: 32-bit FNV-1a of its bytes. */
