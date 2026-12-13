@@ -277,3 +277,60 @@ TEST_CASE ("melody: passing tones in the key scale, between quotes, never on the
     for (std::uint64_t seed = 1; seed <= 10; ++seed)
         CHECK (phrase().generate ({ { "consonance", 0.3f } }, c, seed).byBar().find ('"') == std::string::npos);
 }
+
+TEST_CASE ("melody: across lets a note go on over the bar line, held or tied into the next bar's first note")
+{
+    // Written by hand: a note from step 6 over four steps crosses the line (bars of 8 steps).
+    {
+        melody::Note n;
+        n.step = 6; n.length = 4; n.degree = 2;
+        const auto bars = melody::writeBars ({ n }, 8, 2);
+        REQUIRE (bars.size() == 2);
+        CHECK (bars[0] == ". . . . . . 3 _");
+        CHECK (bars[1] == "_ _ . . . . . .");
+        melody::Note a, b;
+        a.step = 6; a.length = 2; a.degree = 0; a.link = melody::Note::Link::Glide;
+        b.step = 8; b.length = 2; b.degree = 2;
+        const auto linked = melody::writeBars ({ a, b }, 8, 2);
+        CHECK (linked[0] == ". . . . . . 1 _~");
+        CHECK (linked[1].substr (0, 3) == "3 _");
+    }
+
+    // Without it, no bar starts with a hold or ends with a link; with it, some do, and the text plays as a melody.
+    const auto c = progression();
+    int holds = 0, tails = 0;
+    for (std::uint64_t seed = 1; seed <= 40; ++seed)
+    {
+        const auto plain = phrase().generate ({ { "legato", 0.7f }, { "slide", 0.3f } }, c, seed);
+        for (const auto& bar : plain.bars)
+        {
+            CHECK (bar.find ("_ ") != 0);
+            CHECK (bar.back() != '~');
+            CHECK (bar.back() != '^');
+        }
+        const auto m = phrase().generate ({ { "across", 1.0f }, { "legato", 0.7f }, { "slide", 0.3f }, { "density", 0.3f } }, c, seed);
+        const auto program = pattern::compile (m.byBar());
+        for (const auto& d : program.diagnostics())
+            FAIL (d.message << " in: " << m.byBar());
+        REQUIRE (program.ok());
+        for (std::size_t b = 0; b < m.bars.size(); ++b)
+        {
+            holds += m.bars[b].rfind ("_ ", 0) == 0 || (m.bars[b].rfind ("V", 0) == 0 && m.bars[b].find (" _") == 2);
+            tails += m.bars[b].back() == '~' || m.bars[b].back() == '^';
+        }
+        // Realized bar by bar: the lengths hold, a trailing link is the pass's tail, a leading hold is tied.
+        pattern::Pass pass;
+        pass.reserve (program.info());
+        for (int bar = 0; bar < static_cast<int> (m.bars.size()); ++bar)
+        {
+            pattern::Context pc;
+            pc.passIndex = bar;
+            program.realize (pc, pass);
+            CHECK (pass.lengthBeats == doctest::Approx (c.barBeats));
+            const char last = m.bars[static_cast<std::size_t> (bar)].back();
+            CHECK ((pass.tail != pattern::Event::Link::None) == (last == '~' || last == '^'));
+        }
+    }
+    CHECK (holds > 5);
+    CHECK (tails > 0);
+}

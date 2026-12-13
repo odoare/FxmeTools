@@ -221,6 +221,21 @@ public:
             end (out, mpe, 0, beat);
     }
 
+    /** Everything ends now, except the notes a link carries to `beat` (a glide or a legato into the
+        next pass, which the event at `beat` takes up). */
+    template <typename Out>
+    void silenceUnlessLinkedAt (Out& out, MpeOut& mpe, double beat) noexcept
+    {
+        for (int i = 0; i < count;)
+        {
+            const Held& h = at_ (i);
+            if (h.link != Link::None && std::fabs (h.target - beat) < sameDate)
+                ++i;
+            else
+                end (out, mpe, i, beat);
+        }
+    }
+
     /** The notes that reach `from` ring `by` beats longer (a tie across passes). */
     void extend (double from, double by) noexcept
     {

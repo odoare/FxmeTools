@@ -137,13 +137,21 @@ struct Pass
     std::vector<Step> steps;
     double lengthBeats = 0.0;
 
+    /** A `~` or `^` ending the text: the last sound goes on into the next pass's first one (a link across
+        the loop). `tailEvent` is the event it starts from (-1: none), `tailStart` where a glide starts
+        moving, in beats from that event's onset (as Event::linkStart), `tailAcrossRest` a rest after the sign. */
+    Event::Link tail = Event::Link::None;
+    int tailEvent = -1;
+    double tailStart = 0.0;
+    bool tailAcrossRest = false;
+
     void reserve (const Info& i)
     {
         events.reserve (static_cast<std::size_t> (i.maxEventsPerPass));
         notes.reserve (static_cast<std::size_t> (i.maxNotesPerPass));
         steps.reserve (static_cast<std::size_t> (i.maxStepsPerPass));
     }
-    void clear() noexcept { events.clear(); notes.clear(); steps.clear(); lengthBeats = 0.0; }
+    void clear() noexcept { events.clear(); notes.clear(); steps.clear(); lengthBeats = 0.0; tail = Event::Link::None; tailEvent = -1; tailStart = 0.0; tailAcrossRest = false; }
 };
 
 /** What the host says when it asks for a pass. */

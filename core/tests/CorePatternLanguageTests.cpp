@@ -394,10 +394,21 @@ TEST_CASE("links: errors and warnings")
     CHECK (firstError ("{1~3}") != "");
     Program end = build ("1 2~");
     CHECK (end.ok());
-    bool warned = false;
+    // A sign ending the text is a link across the loop: no warning, the pass says where it starts.
     for (const auto& d : end.diagnostics())
-        warned = warned || (d.warning && d.message.find ("nothing after") != std::string::npos);
-    CHECK (warned);
+        CHECK (d.message.find ("nothing after") == std::string::npos);
+    {
+        const Pass p = run (end, {});
+        CHECK (p.tail == Event::Link::Glide);
+        CHECK (p.tailEvent == 1);
+        CHECK (p.tailStart == doctest::Approx (0.0));
+        CHECK (! p.tailAcrossRest);
+        CHECK (ev (p, 1).link == Event::Link::None);
+    }
+    CHECK (run ("1 2 ^").tail == Event::Link::Legato);
+    CHECK (run ("1 2 _ _ ~").tailStart == doctest::Approx (0.5));   // from the event's onset to the step written before the sign (the second hold), in beats
+    CHECK (run ("1 2 .").tail == Event::Link::None);
+    CHECK (run ("1 2 ~ .").tailAcrossRest);
     CHECK (build ("3~5", 2).ok());   // syntax 2: still ignored characters
 }
 

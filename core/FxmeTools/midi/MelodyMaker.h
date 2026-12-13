@@ -144,7 +144,7 @@ const Maker* find (std::string_view id);
 /** A note of a melody before it is text. */
 struct Note
 {
-    int step = 0, length = 1;        ///< in grid steps from the cycle's start; a note stays inside its bar
+    int step = 0, length = 1;        ///< in grid steps from the cycle's start; a note stays inside its bar, unless `across` lets it go on
     int degree = 0;                  ///< 0-based, in the scale of the chord at its onset
     int octave = 0;                  ///< -1, 0, +1 around the player's octave
     int accidental = 0;              ///< -1, 0, +1 semitone
@@ -199,12 +199,12 @@ inline std::vector<std::string> writeBars (const std::vector<Note>& notes, int b
         t += digits[std::min (14, std::max (0, n.degree))];
         if (n.keyScale)
             t = "\"" + t + "\"";
-        const int barEnd = (n.step / barSteps + 1) * barSteps;
-        const int end = std::min (barEnd, n.step + std::max (1, n.length));
+        // A note may go on into the next bars: their text starts with holds.
+        const int end = std::min (total, n.step + std::max (1, n.length));
         tokens[static_cast<std::size_t> (n.step)] = t;
         for (int s = n.step + 1; s < end; ++s)
             tokens[static_cast<std::size_t> (s)] = "_";
-        if (n.link != Note::Link::None && end < barEnd)
+        if (n.link != Note::Link::None && end < total)
             tokens[static_cast<std::size_t> (end - 1)] += n.link == Note::Link::Glide ? "~" : "^";
     }
 
@@ -262,6 +262,8 @@ public:
               "Chance that a note is tied to the next one (^)." },
             { "slide", "Slide", 0.0f, 1.0f, 0.0f, true, {},
               "Chance that a note slides into the next one (~)." },
+            { "across", "Across bars", 0.0f, 1.0f, 0.0f, true, {},
+              "Chance that a bar's last note goes on across the bar line: held into the next bar (its text starts with a hold), and, with Legato or Slide, tied or slid into the next bar's first note." },
             { "dynamics", "Dynamics", 0.0f, 1.0f, 0.5f, true, {},
               "How much the velocities move: accents of the bar, the line's climbs, a phrase's first and last notes. At 0 none is written: the player's velocity applies." },
             { "passing", "Passing in key", 0.0f, 1.0f, 0.0f, true, {},
@@ -314,7 +316,7 @@ private:
         double stepBeats = 0.5;
         int barSteps = 8, barCount = 4, phraseBars = 4, unitBars = 1, unitsPerPhrase = 4;
         std::vector<float> key;
-        float density, span, leaps, consonance, repetition, centre, syncopation, colour, chromatic, legato, slide, dynamics, passing;
+        float density, span, leaps, consonance, repetition, centre, syncopation, colour, chromatic, legato, slide, across, dynamics, passing;
         int contour = 0, form = 0;
     };
 
@@ -373,6 +375,7 @@ private:
         s.chromatic = value (v, "chromatic");
         s.legato = value (v, "legato");
         s.slide = value (v, "slide");
+        s.across = value (v, "across");
         s.dynamics = value (v, "dynamics");
         s.passing = value (v, "passing");
         s.contour = static_cast<int> (std::lround (value (v, "contour")));
@@ -593,8 +596,12 @@ private:
             auto& sl = slots[i];
             const int next = i + 1 < slots.size() ? slots[i + 1].step : total;
             const int barEnd = (sl.step / s.barSteps + 1) * s.barSteps;
-            const int room = std::max (1, std::min (next, barEnd) - sl.step);
-            sl.length = std::min (room, sl.lastOfPhrase ? twoBeats + twoBeats / 2 : twoBeats);
+            int room = std::max (1, std::min (next, barEnd) - sl.step);
+            const int most = sl.lastOfPhrase ? twoBeats + twoBeats / 2 : twoBeats;
+            // A note the bar line would cut may go on into the next bar (its text starts with a hold).
+            if (s.across > 0.0f && room < most && barEnd < total && next > barEnd && rng.chance (s.across))
+                room = std::max (1, std::min (next, total) - sl.step);
+            sl.length = std::min (room, most);
             if (! sl.lastOfPhrase && room >= 2 && rng.chance (0.15))
                 sl.length = std::max (1, room / 2);   // a short note, then a breath
         }
@@ -773,8 +780,10 @@ private:
             for (std::size_t i = 0; i + 1 < notes.size(); ++i)
             {
                 auto& n = notes[i];
-                if (n.step + n.length != notes[i + 1].step || notes[i + 1].step % s.barSteps == 0
-                    || std::abs (notes[i + 1].pitch - n.pitch) < 0.01)
+                if (n.step + n.length != notes[i + 1].step || std::abs (notes[i + 1].pitch - n.pitch) < 0.01)
+                    continue;
+                // Into the first note of the next bar: only where the bar line is crossed on purpose.
+                if (notes[i + 1].step % s.barSteps == 0 && ! (s.across > 0.0f && rng.chance (s.across)))
                     continue;
                 if (rng.chance (s.slide))
                     n.link = Note::Link::Glide;

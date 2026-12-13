@@ -198,8 +198,6 @@ public:
             error (quoteOpen, "unbalanced '\"'");
         if (syn3 && toneOpen >= 0)
             error (toneOpen, "'<' without its '>'");
-        if (syn3 && ! out.items.empty() && out.items.back().link != 0)
-            warn (out.items.back().linkPos, std::string ("nothing after '") + out.items.back().link + "': ignored (no link across passes)");
     }
 
 private:
@@ -1093,6 +1091,13 @@ public:
 
         items (cp.items, false);
         out.lengthBeats = now;
+        if (link != Event::Link::None && linkFrom >= 0)   // a sign ending the text: a link across the loop
+        {
+            out.tail = link;
+            out.tailEvent = linkFrom;
+            out.tailStart = std::max (0.0, linkStartBeat - out.events[uz (linkFrom)].onset);
+            out.tailAcrossRest = linkAcross;
+        }
 
         if (syn2 && carry != nullptr)
         {
