@@ -212,3 +212,11 @@ target_compile_options(FxmeCoreLatestValueTests PRIVATE
     $<$<CXX_COMPILER_ID:MSVC>:/W4>
     $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-Wall -Wextra -Wconversion -Wshadow>)
 add_test(NAME FxmeCoreLatestValueTests COMMAND FxmeCoreLatestValueTests)
+
+# ── Latent models (neural/LatentCodec.h): RAVE v1 / BRAVE, streaming ───────
+add_executable(FxmeCoreLatentCodecTests CoreLatentCodecTests.cpp)
+target_link_libraries(FxmeCoreLatentCodecTests PRIVATE FxmeCore)
+target_compile_options(FxmeCoreLatentCodecTests PRIVATE
+    $<$<CXX_COMPILER_ID:MSVC>:/W4>
+    $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-Wall -Wextra -Wconversion -Wshadow>)
+add_test(NAME FxmeCoreLatentCodecTests COMMAND FxmeCoreLatentCodecTests)

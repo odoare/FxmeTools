@@ -11,6 +11,17 @@ project after a break.
 
 ---
 
+## New: `neural/LatentModel.h`, `neural/LatentCodec.h` (core) (2026-12-16)
+
+Additive, **no consumer action**. `fxme::neural::LatentCodec` plays
+convolutional audio autoencoders (RAVE v1, BRAVE) hop by hop, encoder and
+decoder separately, noise generator included, from a `.fxlatent` file
+(`LatentModel::parse`). No
+dependency and no allocation while playing, so it is in core and not in the
+optional `FxmeNeural` target (the amp models), although both use the include
+path `<FxmeTools/neural/...>`. First user: BTrave, whose `training/convert.py`
+writes the files. Test: `core/tests/CoreLatentCodecTests.cpp`.
+
 ## New: `util/LatestValue.h` (core) (2026-11-29)
 
 Additive, **no consumer action**. `fxme::LatestValue<T>`: a wait-free triple
