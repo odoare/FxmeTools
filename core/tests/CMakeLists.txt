@@ -135,6 +135,14 @@ add_executable(FxmeCoreGateTests CoreGateTests.cpp)
 target_link_libraries(FxmeCoreGateTests PRIVATE FxmeCore)
 add_test(NAME FxmeCoreGateTests COMMAND FxmeCoreGateTests)
 
+# ── 6k. Channel vocoder (VocoderEngine, Vocoder) ───────────────────────────
+add_executable(FxmeCoreVocoderTests CoreVocoderTests.cpp)
+target_link_libraries(FxmeCoreVocoderTests PRIVATE FxmeCore)
+target_compile_options(FxmeCoreVocoderTests PRIVATE
+    $<$<CXX_COMPILER_ID:MSVC>:/W4>
+    $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-Wall -Wextra -Wconversion -Wshadow>)
+add_test(NAME FxmeCoreVocoderTests COMMAND FxmeCoreVocoderTests)
+
 # ── 7. BitCrusher laws and dither, Downsampler jitter ───────────────────────
 add_executable(FxmeCoreCrusherTests CoreCrusherTests.cpp)
 target_link_libraries(FxmeCoreCrusherTests PRIVATE FxmeCore)

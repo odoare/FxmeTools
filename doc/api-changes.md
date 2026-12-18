@@ -11,6 +11,19 @@ project after a break.
 
 ---
 
+## New: `dsp/Vocoder.h` (core) (2026-12-17)
+
+Additive, **no consumer action**. A channel vocoder in the frequency domain, on
+`fxme::RealFft` (WDL): `fxme::VocoderEngine` holds the FFT, the windows and the
+working buffers for one thread, `fxme::Vocoder` one vocoder's state, so a synth
+can run one per voice. Any number of mono modulators, each with its depth; a mono
+or stereo carrier; 4 to 64 bands, formant shift, `flatten` (removes the carrier's
+own colour), attack and release. Given the pitches, the envelopes have no holes
+between the harmonics of high notes. Asymmetric windows give a choice of latency
+(`VocoderEngine::Latency`: 21, 11 or 5 ms, half the latency for twice the work).
+The output is delayed by `getLatencySamples()` at every depth. First user:
+Camshaft's timing belt. Test: `core/tests/CoreVocoderTests.cpp`.
+
 ## New: `neural/LatentModel.h`, `neural/LatentCodec.h` (core) (2026-12-16)
 
 Additive, **no consumer action**. `fxme::neural::LatentCodec` plays
