@@ -31,6 +31,7 @@ public:
     GearButton() : juce::Button ("global") { setMouseClickGrabsKeyboardFocus (false); }
 
     void setAccent (juce::Colour c) { accent = c; repaint(); }
+    juce::Colour getAccent() const noexcept { return accent; }
 
     void paintButton (juce::Graphics& g, bool over, bool down) override
     {

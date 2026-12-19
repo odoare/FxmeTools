@@ -11,6 +11,39 @@ project after a break.
 
 ---
 
+## New: `components/ScalableEditor.h`, a user GUI size (2026-12-18)
+
+Additive, **no consumer action** until a plugin opts in. `fxme::ScalableEditor`
+is an `AudioProcessorEditor` base that draws the whole editor at a user size
+(50 to 200 %), saved as `guiScale` (a percentage) in the plugin's own
+`ApplicationProperties`, so one value per plugin for every instance. A change
+applies at once to every open editor of the plugin. `fxme::GuiScaleCombo` is
+the selector for the options panel (50 to 200 %, in steps of 10).
+
+It is a scale transform on the editor, applied through JUCE's own
+`AudioProcessorEditor::setScaleFactor`: the class overrides it to multiply the
+host's factor (CLAP, JUCE hosts) by the user's, so JUCE's assertion that nobody
+else transforms the editor still holds. The layout keeps its own coordinates
+(`setSize`, `setResizeLimits`, `resized()` are unchanged); every wrapper sizes
+the host window through the transform. Do not call `setTransform` on such an
+editor.
+
+To opt in: derive the editor from `fxme::ScalableEditor` instead of
+`juce::AudioProcessorEditor`, and construct it with `(processor, appProperties())`.
+Then either put a `fxme::GuiScaleCombo { appProperties() }` in the gear's own
+panel, or, for a plugin with no panel, park a `fxme::GuiScaleGearButton
+{ appProperties() }` in the top bar: it opens `fxme::GuiScalePanel`, a callout
+holding only the GUI size.
+
+Also new, alongside: `presets/PluginSettings.h`, `fxme::pluginSettings
+("MyPlugin")`, the machine-wide settings file the hand-written `AppSettings.h`
+files all repeat (Linux folder trap included); one per plugin binary. And
+`GearButton::getAccent()`.
+
+Done: Camshaft, Mechanodd and SpectralDede (combo in their panels); ModalDish,
+Dynette, TeAr, Mango, StairwellToHeaven and the 19 FxmeFX plugins (gear in the top bar; in FxmeFX through
+`fxmefx::TopBar::setSettings()` and `Common/AppSettings.h`).
+
 ## New: `dsp/Vocoder.h` (core) (2026-12-17)
 
 Additive, **no consumer action**. A channel vocoder in the frequency domain, on
