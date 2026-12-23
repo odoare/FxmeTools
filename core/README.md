@@ -56,6 +56,7 @@ matrix-free operator, chosen at the call site with no change to either half.
 | `math/SparseMatrix.h` | `SparsityPattern`, `SparsityBuilder`, `SparseSymmetricMatrix` (compressed rows, both triangles, sorted columns) |
 | `math/BandwidthOrdering.h` | reverse Cuthill-McKee renumbering, and the profile it produces |
 | `math/SkylineCholesky.h` | profile (envelope) Cholesky, thread-safe solves |
+| `math/SparseLU.h` | LU of a small sparse unsymmetric matrix, refactored with other values in a kept order (a circuit in a Newton loop); real-time once prepared |
 | `math/SubspaceEigensolver.h` | lowest eigenpairs of `A x = lambda M x` by shift-invert subspace iteration |
 | `math/ParallelFor.h` | small dynamic index-range splitter |
 

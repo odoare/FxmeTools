@@ -11,8 +11,10 @@
          and under a renumbering.
       4. The two dense symmetric eigensolvers agree with each other.
       5. The subspace eigensolver reproduces analytically known eigenvalues.
+      6. The sparse LU solves unsymmetric, indefinite matrices of a circuit's
+         kind, refactors other values, and says when its order is stale.
 
-    The test problem throughout is the 5-point Laplacian on a square grid: it
+    The test problem of 1 to 5 is the 5-point Laplacian on a square grid: it
     is sparse the way a finite-element matrix is sparse, its graph is a genuine
     two-dimensional mesh graph (so the ordering test measures something real),
     and its eigenvalues are known in closed form.
@@ -27,6 +29,7 @@
 #include <FxmeTools/math/BandwidthOrdering.h>
 #include <FxmeTools/math/DenseLinearAlgebra.h>
 #include <FxmeTools/math/SkylineCholesky.h>
+#include <FxmeTools/math/SparseLU.h>
 #include <FxmeTools/math/SparseMatrix.h>
 #include <FxmeTools/math/SubspaceEigensolver.h>
 
@@ -543,6 +546,159 @@ static void testSubspaceEigensolver()
     checkBelow (worstResidual, 1e-5, "worst eigenvector residual |Ax - lambda Mx|");
 }
 
+// ---------------------------------------------------------------------------
+// 6. Sparse LU
+// ---------------------------------------------------------------------------
+// The matrices are networks: conductances over nine decades between random
+// neighbours, plus branch rows (an ideal source or transformer: ones off the
+// diagonal, a zero on it), which make them unsymmetric in value and
+// indefinite. The measure is the backward error |Ax - b| / (|A||x| + |b|).
+static double backwardError (const std::vector<double>& A, const std::vector<double>& x, const std::vector<double>& b)
+{
+    const std::size_t n = b.size();
+    double worst = 0.0;
+    for (std::size_t i = 0; i < n; ++i)
+    {
+        double sum = -b[i], size = std::abs (b[i]);
+        for (std::size_t j = 0; j < n; ++j)
+        {
+            sum += A[i * n + j] * x[j];
+            size += std::abs (A[i * n + j] * x[j]);
+        }
+        worst = std::max (worst, std::abs (sum) / std::max (size, 1.0e-300));
+    }
+    return worst;
+}
+
+static void testSparseLU()
+{
+    std::printf ("\n== Sparse LU ==\n");
+
+    std::uint32_t seed = 1;
+    const auto next = [&seed] { seed = seed * 1664525u + 1013904223u; return (double) (seed >> 8) / 16777216.0; };
+
+    const int nets = 60, branches = 12, n = nets + branches;
+    const auto at = [n] (int r, int c) { return (std::size_t) (r * n + c); };
+    std::vector<std::pair<int, int>> edges;
+    for (int i = 1; i < nets; ++i)
+        edges.push_back ({ i, (int) (next() * i) });                // connected
+    for (int i = 0; i < nets / 3; ++i)
+        edges.push_back ({ (int) (next() * nets), (int) (next() * nets) });
+
+    // The same network with other values at each call.
+    const auto network = [&]
+    {
+        std::vector<double> A ((std::size_t) (n * n), 0.0);
+        for (int i = 0; i < nets; ++i)
+            A[at (i, i)] = 1.0e-9;
+        for (const auto& [a, b] : edges)
+            if (a != b)
+            {
+                const double g = std::pow (10.0, -7.0 + 9.0 * next());
+                A[at (a, a)] += g; A[at (b, b)] += g;
+                A[at (a, b)] -= g; A[at (b, a)] -= g;
+                A[at (a, b)] += 0.5 * g;                            // a controlled source: unsymmetric
+            }
+        for (int k = 0; k < branches; ++k)
+        {
+            const int row = nets + k, a = 5 * k, b = 5 * k + 2;
+            A[at (row, a)] = 1.0; A[at (row, b)] = -0.05;
+            A[at (a, row)] = 1.0; A[at (b, row)] = -0.05;
+        }
+        return A;
+    };
+
+    fxme::math::SparseLU lu;
+    lu.prepare (n);
+    check (! lu.factor (std::vector<double> ((std::size_t) (n * n), 0.0).data()), "no order yet: factor() refuses");
+
+    double worst = 0.0, worstAgain = 0.0;
+    int refused = 0;
+    bool allFound = true;
+    std::vector<double> b ((std::size_t) n), x ((std::size_t) n);
+    for (int trial = 0; trial < 200; ++trial)
+    {
+        const auto A = network();
+        for (auto& v : b)
+            v = next() - 0.5;
+        const bool grew = lu.addNonZeros (A.data());
+        if (trial > 0 && grew)
+            check (false, "the pattern of the same network does not grow");
+        if (lu.factor (A.data()))
+        {
+            lu.solve (b.data(), x.data());
+            worstAgain = std::max (worstAgain, backwardError (A, x, b));
+        }
+        else
+        {
+            ++refused;
+            allFound = lu.analyse (A.data()) && allFound;
+            lu.solve (b.data(), x.data());
+            worst = std::max (worst, backwardError (A, x, b));
+        }
+    }
+    std::printf ("  %d unknowns, %d nonzeros in the factors (dense: %d), new order %d times in 200\n",
+                 n, lu.numNonZeros(), n * n, refused);
+    check (allFound, "analyse() always finds an order");
+    check (refused < 200, "an order is used again");
+    checkBelow (worst, 1e-10, "backward error, analysed");
+    checkBelow (worstAgain, 1e-10, "backward error, other values in the same order");
+    check (lu.numNonZeros() < n * n / 8, "the factors stay sparse");
+
+    // The same with the order kept whatever the multipliers: the answer is
+    // checked instead, and a refusal is the only way to a bad one.
+    {
+        fxme::math::SparseLU kept;
+        kept.prepare (n);
+        kept.growthLimit = 1.0e300;
+        double worstKept = 0.0;
+        int again = 0;
+        for (int trial = 0; trial < 200; ++trial)
+        {
+            const auto A = network();
+            for (auto& v : b)
+                v = next() - 0.5;
+            kept.addNonZeros (A.data());
+            if (! (kept.factor (A.data()) && kept.solveVerified (A.data(), b.data(), x.data())))
+            {
+                ++again;
+                check (kept.analyse (A.data()) && kept.solveVerified (A.data(), b.data(), x.data()), "analysed again: verified");
+            }
+            worstKept = std::max (worstKept, backwardError (A, x, b));
+        }
+        std::printf ("  verified solves: new order %d times in 200\n", again);
+        checkBelow (worstKept, 1.1e-12, "backward error, verified");
+    }
+
+    // In place, and an order that these values make a bad one.
+    {
+        // The first pivot of `good` is the 3, the largest of its column.
+        const std::vector<double> good { 1.0, 2.0, 3.0, 4.0 }, bad { 1.0, 2.0, 1.0e-9, 4.0 };
+        fxme::math::SparseLU small;
+        small.prepare (2);
+        small.addNonZeros (good.data());
+        check (small.analyse (good.data()), "2 x 2: analysed");
+        check (small.factor (good.data()), "its own values are accepted again");
+        check (! small.factor (bad.data()), "a stale order is refused");
+        std::vector<double> y { 1.0, 1.0 };
+        check (small.analyse (bad.data()), "and another found");
+        small.solve (y.data(), y.data());
+        checkBelow (std::abs (y[0] + 2.0 * y[1] - 1.0) + std::abs (1.0e-9 * y[0] + 4.0 * y[1] - 1.0), 1e-14, "solve() in place");
+    }
+
+    // Singular, and not a number.
+    {
+        const std::vector<double> twice { 1.0, 2.0, 2.0, 4.0 }, nan { std::nan (""), 1.0, 1.0, 1.0 };
+        fxme::math::SparseLU small;
+        small.prepare (2);
+        small.addNonZeros (twice.data());
+        check (! small.analyse (twice.data()), "singular: analyse() says so");
+        check (small.analyse (std::vector<double> { 1.0, 0.5, 0.5, 1.0 }.data()), "regular again");
+        check (! small.factor (nan.data()), "NaN: factor() refuses");
+        check (! small.analyse (nan.data()), "NaN: analyse() refuses");
+    }
+}
+
 int main()
 {
     std::printf ("FxmeTools/math unit tests\n");
@@ -551,6 +707,7 @@ int main()
     testSkylineCholesky();
     testDenseEigensolvers();
     testSubspaceEigensolver();
+    testSparseLU();
 
     std::printf ("\n%s (%d failure%s)\n",
                  failures == 0 ? "ALL TESTS PASSED" : "TESTS FAILED",

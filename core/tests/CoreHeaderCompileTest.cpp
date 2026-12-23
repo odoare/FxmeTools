@@ -293,6 +293,9 @@
 #if FXME_TRY_INCLUDE(<FxmeTools/math/SkylineCholesky.h>)
  #include <FxmeTools/math/SkylineCholesky.h>
 #endif
+#if FXME_TRY_INCLUDE(<FxmeTools/math/SparseLU.h>)
+ #include <FxmeTools/math/SparseLU.h>
+#endif
 #if FXME_TRY_INCLUDE(<FxmeTools/math/SubspaceEigensolver.h>)
  #include <FxmeTools/math/SubspaceEigensolver.h>
 #endif

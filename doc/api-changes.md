@@ -11,6 +11,17 @@ project after a break.
 
 ---
 
+## New: `math/SparseLU.h` (core) (2026-12-23)
+
+Additive, **no consumer action**. `fxme::math::SparseLU` factors a small sparse
+matrix that is neither symmetric nor definite (a circuit's), again and again
+with other values: an elimination order that keeps the factors sparse, chosen
+once (`analyse()`) and used again (`factor()`), with a solve that checks its own
+answer (`solveVerified()`). Header only. `prepare()` allocates, nothing else does.
+For symmetric positive definite matrices, `SkylineCholesky` stays the one to use.
+First user: Meme's engine, which **needs this revision or later: update its pin**
+in `cmake/Dependencies.cmake`. Test: `core/tests/CoreMathTests.cpp`.
+
 ## New: `components/ScalableEditor.h`, a user GUI size (2026-12-18)
 
 Additive, **no consumer action** until a plugin opts in. `fxme::ScalableEditor`
@@ -41,8 +52,10 @@ files all repeat (Linux folder trap included); one per plugin binary. And
 `GearButton::getAccent()`.
 
 Done: Camshaft, Mechanodd and SpectralDede (combo in their panels); ModalDish,
-Dynette, TeAr, Mango, StairwellToHeaven and the 19 FxmeFX plugins (gear in the top bar; in FxmeFX through
-`fxmefx::TopBar::setSettings()` and `Common/AppSettings.h`).
+Dynette, TeAr, Mango, StairwellToHeaven, FxmeNet and the 19 FxmeFX plugins (gear in the top bar; in FxmeFX through
+`fxmefx::TopBar::setSettings()` and `Common/AppSettings.h`). FxmeNet also
+rebuilds a hosted plugin's native editor when the scale changes (a native
+window does not follow an ancestor's transform).
 
 ## New: `dsp/Vocoder.h` (core) (2026-12-17)
 
