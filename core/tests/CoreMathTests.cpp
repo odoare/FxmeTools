@@ -651,6 +651,7 @@ static void testSparseLU()
         fxme::math::SparseLU kept;
         kept.prepare (n);
         kept.growthLimit = 1.0e300;
+        kept.noise = 0.0;                                       // every equation right to 1e-12 of its own terms
         double worstKept = 0.0;
         int again = 0;
         for (int trial = 0; trial < 200; ++trial)
@@ -684,6 +685,50 @@ static void testSparseLU()
         check (small.analyse (bad.data()), "and another found");
         small.solve (y.data(), y.data());
         checkBelow (std::abs (y[0] + 2.0 * y[1] - 1.0) + std::abs (1.0e-9 * y[0] + 4.0 * y[1] - 1.0), 1e-14, "solve() in place");
+    }
+
+    // Unknowns that are zero beside others that are not (a silent stage, wired to
+    // a loud one that listens to it): what is found for them is the others' rounding, right to no digit
+    // of its own. That is an answer, not a bad order.
+    {
+        const int half = 12, m = 2 * half;
+        const auto coupled = [&]                                // the first half listens to the second
+        {
+            std::vector<double> A ((std::size_t) (m * m), 0.0);
+            for (int r = 0; r < m; ++r)
+                for (int c = 0; c < m; ++c)
+                    if (r == c || ((r < half || c >= half) && next() < 0.15))
+                        A[(std::size_t) (r * m + c)] = (next() - 0.5) * std::pow (10.0, -4.0 * next());
+            return A;
+        };
+        std::vector<double> loud ((std::size_t) m, 0.0), y ((std::size_t) m);
+        for (int i = 0; i < half; ++i)
+            loud[(std::size_t) i] = 300.0 * next();
+        int strict = 0, tolerant = 0;
+        double silent = 0.0;
+        for (int trial = 0; trial < 200; ++trial)
+        {
+            const auto A = coupled();
+            fxme::math::SparseLU mixed;
+            mixed.prepare (m);
+            mixed.growthLimit = 1.0e12;
+            mixed.addNonZeros (A.data());
+            if (! mixed.analyse (A.data()))
+                continue;
+            const double kept = mixed.noise;
+            mixed.noise = 0.0;
+            strict += mixed.solveVerified (A.data(), loud.data(), y.data()) ? 0 : 1;
+            mixed.noise = kept;
+            tolerant += mixed.solveVerified (A.data(), loud.data(), y.data()) ? 0 : 1;
+            double largest = 0.0, off = 0.0;
+            for (int i = 0; i < m; ++i)
+                (i < half ? largest : off) = std::max (i < half ? largest : off, std::abs (y[(std::size_t) i]));
+            silent = std::max (silent, off / largest);
+        }
+        std::printf ("  zero beside 300: refused %d times in 200 without the allowance, %d with\n", strict, tolerant);
+        check (strict > 0, "asked for its own digits, a zero is refused");
+        check (tolerant == 0, "rounding alone is not refused");
+        checkBelow (silent, 1e-12, "and what is found there is rounding");
     }
 
     // Singular, and not a number.

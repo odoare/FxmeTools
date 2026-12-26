@@ -11,6 +11,13 @@ project after a break.
 
 ---
 
+## `SparseLU::solveVerified()` accepts rounding (core) (2026-12-26)
+
+Behaviour, **no consumer action**. It asked each equation to be right to 1e-12 of its own terms, which no solution can be where the
+terms are zero but for the rounding of larger unknowns: a silent circuit wired to an amplifier was refused at every solve, and
+solved by dense elimination. A residual that an error of `noise` (new member, the machine epsilon) times the largest unknown explains is now
+accepted. `noise = 0` gives the old check. Only user: Meme's engine. Test: `core/tests/CoreMathTests.cpp`.
+
 ## New: `math/SparseLU.h` (core) (2026-12-23)
 
 Additive, **no consumer action**. `fxme::math::SparseLU` factors a small sparse

@@ -61,6 +61,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <limits>
 #include <vector>
 
 namespace fxme::math
@@ -77,6 +78,11 @@ public:
     /** factor(): the largest multiplier accepted before the order is
         declared stale. */
     double growthLimit = 1.0e3;
+    /** solveVerified(): what no unknown can be known better than, relative to
+        the largest of them. A residual that such an error would explain is
+        accepted: where the solution is zero, all that is left is the rounding of the
+        others, and no order makes that exact to `tolerance` of itself. */
+    double noise = std::numeric_limits<double>::epsilon();
 
     /** Allocates for n unknowns and clears the pattern. Not real-time. */
     void prepare (int numUnknowns)
@@ -232,8 +238,9 @@ public:
 
     /** solve(), checked: A is the matrix last factored, b and x are different
         arrays. False when some row's residual is still above `tolerance`
-        times the sum of its terms' sizes after one refinement: these factors
-        are not good enough for this matrix. */
+        times the sum of its terms' sizes, and above what `noise` explains,
+        after one refinement: these factors are not good enough for this
+        matrix. */
     bool solveVerified (const double* A, const double* b, double* x, double tolerance = 1.0e-12) noexcept
     {
         solve (b, x);
@@ -250,6 +257,7 @@ private:
     bool residualWithin (const double* A, const double* b, const double* x, double tolerance) noexcept
     {
         bool within = true;
+        double largest = -1.0;                          // of x, when a row needs it
         for (int r = 0; r < n; ++r)
         {
             const double* row = A + index (r, 0);
@@ -262,7 +270,15 @@ private:
                 terms += std::abs (v);
             }
             residual[(std::size_t) r] = sum;
-            within = within && std::abs (sum) <= tolerance * terms;     // false for NaN
+            if (! within || std::abs (sum) <= tolerance * terms)
+                continue;
+            if (largest < 0.0)
+                for (int i = 0; i < n; ++i)
+                    largest = std::max (largest, std::abs (x[i]));
+            double weight = 0.0;
+            for (int k = aStart[(std::size_t) r]; k < aStart[(std::size_t) r + 1]; ++k)
+                weight += std::abs (row[aCol[(std::size_t) k]]);
+            within = std::abs (sum) <= noise * largest * weight;        // false for NaN
         }
         return within;
     }
