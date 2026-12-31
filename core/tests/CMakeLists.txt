@@ -228,3 +228,11 @@ target_compile_options(FxmeCoreLatentCodecTests PRIVATE
     $<$<CXX_COMPILER_ID:MSVC>:/W4>
     $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-Wall -Wextra -Wconversion -Wshadow>)
 add_test(NAME FxmeCoreLatentCodecTests COMMAND FxmeCoreLatentCodecTests)
+
+# ── LSTM models (neural/Lstm.h, LstmTrainer.h): played and trained ─────────
+add_executable(FxmeCoreLstmTests CoreLstmTests.cpp)
+target_link_libraries(FxmeCoreLstmTests PRIVATE FxmeCore Threads::Threads)
+target_compile_options(FxmeCoreLstmTests PRIVATE
+    $<$<CXX_COMPILER_ID:MSVC>:/W4>
+    $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-Wall -Wextra -Wconversion -Wshadow>)
+add_test(NAME FxmeCoreLstmTests COMMAND FxmeCoreLstmTests)

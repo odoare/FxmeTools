@@ -327,12 +327,18 @@
  #include <FxmeTools/image/Homography.h>
 #endif
 
-// -- neural (latent models; the amp models are the FxmeNeural target) ------
+// -- neural (latent models, LSTMs; the amp models are the FxmeNeural target) ------
 #if FXME_TRY_INCLUDE(<FxmeTools/neural/LatentModel.h>)
  #include <FxmeTools/neural/LatentModel.h>
 #endif
 #if FXME_TRY_INCLUDE(<FxmeTools/neural/LatentCodec.h>)
  #include <FxmeTools/neural/LatentCodec.h>
+#endif
+#if FXME_TRY_INCLUDE(<FxmeTools/neural/Lstm.h>)
+ #include <FxmeTools/neural/Lstm.h>
+#endif
+#if FXME_TRY_INCLUDE(<FxmeTools/neural/LstmTrainer.h>)
+ #include <FxmeTools/neural/LstmTrainer.h>
 #endif
 
 #include <cstdio>

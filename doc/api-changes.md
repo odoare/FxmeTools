@@ -11,6 +11,18 @@ project after a break.
 
 ---
 
+## New: `neural/Lstm.h`, `neural/LstmTrainer.h` (core) (2026-12-30)
+
+Additive, **no consumer action**. `fxme::neural::LstmPlayer` plays a small LSTM network, one sample in, one out; its output for an input can be
+asked before that input is final (`attempt()`, `accept()`), so that it can sit in an implicit solver without a delay. `LstmModel` holds the
+weights in the order of a NAM file and writes one (`toNam()`). `fxme::neural::LstmTrainer` teaches such a network, on the CPU and in a minute or two,
+what a sound became in something that distorts. The loops of both are compiled twice, for the target's own processor and for AVX2 with
+FMA, and chosen at run time; `core/CMakeLists.txt` gives those files `-O3 -ffast-math` whatever the target's options.
+No new dependency; the trainer starts `std::thread`s. First user: Meme's neural models, which **need this revision or later: update its pin** in
+`cmake/Dependencies.cmake`. Test: `core/tests/CoreLstmTests.cpp`.
+
+For the files of others (WaveNets), `FxmeNeural` (`neural/`) stays the one to use.
+
 ## `SparseLU::solveVerified()` accepts rounding (core) (2026-12-26)
 
 Behaviour, **no consumer action**. It asked each equation to be right to 1e-12 of its own terms, which no solution can be where the
