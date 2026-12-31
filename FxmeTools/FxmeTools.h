@@ -108,6 +108,7 @@ BEGIN_JUCE_MODULE_DECLARATION
 #include <FxmeTools/dsp/LookaheadLimiter.h>
 #include <FxmeTools/dsp/StereoTap.h>
 #include <FxmeTools/dsp/MinMaxPyramid.h>
+#include <FxmeTools/dsp/OnsetDetector.h>
 
 // Synth building blocks (core): wavetables, envelopes, LFO, curves,
 // voice allocation, modulation matrix arithmetic, oscillator graph.
@@ -116,6 +117,7 @@ BEGIN_JUCE_MODULE_DECLARATION
 #include <FxmeTools/synth/WavetableCache.h>
 #include <FxmeTools/synth/WavetableReader.h>
 #include <FxmeTools/synth/MipmappedBuffer.h>
+#include <FxmeTools/synth/SlicePlayer.h>
 #include <FxmeTools/synth/SourceAnalysis.h>
 #include <FxmeTools/synth/CurveAdsr.h>
 #include <FxmeTools/synth/ModulationLfo.h>

@@ -11,6 +11,23 @@ project after a break.
 
 ---
 
+## New: `dsp/OnsetDetector.h`, `synth/SlicePlayer.h` (core) (2026-12-31)
+
+Additive, **no consumer action**. `fxme::OnsetDetector` finds the attacks of a recording, to place markers on it: `analyse()` once, then `pick()`
+for each sensitivity. It sees a change of note at a constant level, which an energy envelope misses. `fxme::SlicePlayer` plays a piece of a
+`MipmappedBuffer` from a marker, its speed and its pitch set apart, with no latency and the attack as recorded.
+First user: Mango's Player effect, which **needs this revision or later: update its pin** in `cmake/Dependencies.cmake`.
+Test: `core/tests/CoreSliceTests.cpp`.
+
+## `LstmTrainer`: several layers, and a training that recovers (core) (2026-12-31)
+
+`fxme::neural::LstmTrainer::Options::layers` (1 by default, up to `LstmModel::maxLayers`): the layers are stacked, each reads the `h` of the one before.
+On amplifiers two or three layers of 16 learn better than one layer of 24 or 32, for the same cost at playing; a step of the training takes four and eight times as long as
+with one layer of 16. Players and `.nam` files already took several layers.
+Behaviour: a training whose error stays 1 dB above its best for a while goes back to it with half the step (`Progress::returns` counts them). The internal
+`LstmKernelJob` has two more members, `layers` and `below`. **No consumer action**; Meme's three sizes **need this revision or later: update its pin**.
+Test: `core/tests/CoreLstmTests.cpp`.
+
 ## New: `neural/Lstm.h`, `neural/LstmTrainer.h` (core) (2026-12-30)
 
 Additive, **no consumer action**. `fxme::neural::LstmPlayer` plays a small LSTM network, one sample in, one out; its output for an input can be

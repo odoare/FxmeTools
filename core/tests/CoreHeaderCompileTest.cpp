@@ -117,6 +117,9 @@
 #if FXME_TRY_INCLUDE(<FxmeTools/dsp/SplicePitchShifter.h>)
  #include <FxmeTools/dsp/SplicePitchShifter.h>
 #endif
+#if FXME_TRY_INCLUDE(<FxmeTools/dsp/OnsetDetector.h>)
+ #include <FxmeTools/dsp/OnsetDetector.h>
+#endif
 #if FXME_TRY_INCLUDE(<FxmeTools/dsp/PitchShifter.h>)
  #include <FxmeTools/dsp/PitchShifter.h>
 #endif
@@ -210,6 +213,9 @@
 #endif
 #if FXME_TRY_INCLUDE(<FxmeTools/synth/MipmappedBuffer.h>)
  #include <FxmeTools/synth/MipmappedBuffer.h>
+#endif
+#if FXME_TRY_INCLUDE(<FxmeTools/synth/SlicePlayer.h>)
+ #include <FxmeTools/synth/SlicePlayer.h>
 #endif
 #if FXME_TRY_INCLUDE(<FxmeTools/synth/SourceAnalysis.h>)
  #include <FxmeTools/synth/SourceAnalysis.h>

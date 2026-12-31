@@ -236,3 +236,11 @@ target_compile_options(FxmeCoreLstmTests PRIVATE
     $<$<CXX_COMPILER_ID:MSVC>:/W4>
     $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-Wall -Wextra -Wconversion -Wshadow>)
 add_test(NAME FxmeCoreLstmTests COMMAND FxmeCoreLstmTests)
+
+# ── Slices of a recording: OnsetDetector, SlicePlayer ──────────────────────
+add_executable(FxmeCoreSliceTests CoreSliceTests.cpp)
+target_link_libraries(FxmeCoreSliceTests PRIVATE FxmeCore)
+target_compile_options(FxmeCoreSliceTests PRIVATE
+    $<$<CXX_COMPILER_ID:MSVC>:/W4>
+    $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-Wall -Wextra -Wconversion -Wshadow>)
+add_test(NAME FxmeCoreSliceTests COMMAND FxmeCoreSliceTests)
