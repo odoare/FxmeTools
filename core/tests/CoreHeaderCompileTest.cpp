@@ -214,6 +214,9 @@
 #if FXME_TRY_INCLUDE(<FxmeTools/synth/MipmappedBuffer.h>)
  #include <FxmeTools/synth/MipmappedBuffer.h>
 #endif
+#if FXME_TRY_INCLUDE(<FxmeTools/synth/SliceMarkers.h>)
+ #include <FxmeTools/synth/SliceMarkers.h>
+#endif
 #if FXME_TRY_INCLUDE(<FxmeTools/synth/SlicePlayer.h>)
  #include <FxmeTools/synth/SlicePlayer.h>
 #endif

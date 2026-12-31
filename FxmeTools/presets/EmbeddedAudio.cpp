@@ -32,9 +32,61 @@ juce::ValueTree EmbeddedAudio::findEntry (const juce::ValueTree& state, const ju
     return {};
 }
 
+namespace
+{
+    /** The depth at which FLAC keeps `reader`'s first `numSamples` samples,
+        0 if it cannot. */
+    int flacBitsFor (juce::AudioFormatReader& reader, juce::int64 numSamples)
+    {
+        if (! reader.usesFloatingPointData)
+            return reader.bitsPerSample <= 16 ? 16 : (reader.bitsPerSample <= 24 ? 24 : 0);
+
+        // A float file keeps its floats.
+        const auto format = reader.getFormatName();
+        if (format.startsWithIgnoreCase ("WAV") || format.startsWithIgnoreCase ("AIFF"))
+            return 0;
+
+        // A decoded MP3 or Ogg: 24 bits are more than it holds, unless it
+        // goes over full scale, which integers would clip.
+        std::vector<juce::Range<float>> levels ((size_t) reader.numChannels);
+        reader.readMaxLevels (0, numSamples, levels.data(), (int) reader.numChannels);
+        for (const auto& l : levels)
+            if (l.getStart() <= -1.0f || l.getEnd() >= 1.0f)
+                return 0;
+        return 24;
+    }
+
+    /** The start of `reader` in `format`; empty on failure. */
+    juce::MemoryBlock encodeAudio (juce::AudioFormat& format, juce::AudioFormatReader& reader,
+                                   juce::int64 numSamples, const juce::AudioFormatWriterOptions& options)
+    {
+        juce::MemoryBlock bytes;
+        {
+            // createWriterFor() binds the stream by reference and moves ownership
+            // out only on success, hence unique_ptr<OutputStream> rather than to
+            // the concrete type.
+            std::unique_ptr<juce::OutputStream> stream
+                = std::make_unique<juce::MemoryOutputStream> (bytes, false);
+            auto writer = format.createWriterFor (stream, options);
+            if (writer == nullptr || ! writer->writeFromAudioReader (reader, 0, numSamples))
+                return {};
+            // The writer's destructor finalises the header.
+        }
+        return bytes;
+    }
+}
+
 bool EmbeddedAudio::embedFile (juce::ValueTree state,
                                const juce::String& slotId,
                                const juce::File& sourceFile)
+{
+    return embedFile (state, slotId, sourceFile, EmbedOptions {});
+}
+
+bool EmbeddedAudio::embedFile (juce::ValueTree state,
+                               const juce::String& slotId,
+                               const juce::File& sourceFile,
+                               const EmbedOptions& options)
 {
     juce::AudioFormatManager formatManager;
     formatManager.registerBasicFormats();
@@ -44,37 +96,45 @@ bool EmbeddedAudio::embedFile (juce::ValueTree state,
         || reader->numChannels < 1 || reader->numChannels > 8)   // sanity, not a format limit
         return false;
 
-    // 32-bit float WAV in memory. Impulse responses legitimately peak above
-    // digital full scale (a minimum-phase correction filter concentrates its
-    // energy in its first samples and routinely does), and no integer format
-    // can hold that: the earlier FLAC storage clamped those samples and handed
-    // back a different filter. Float32 round-trips them exactly, and is also
-    // exact for 16- and 24-bit sources, whose values all fit a float mantissa.
-    juce::MemoryBlock wavBytes;
-    {
-        // createWriterFor() binds the stream by reference and moves ownership
-        // out only on success, hence unique_ptr<OutputStream> rather than to
-        // the concrete type.
-        std::unique_ptr<juce::OutputStream> stream
-            = std::make_unique<juce::MemoryOutputStream> (wavBytes, false);
+    auto numSamples = reader->lengthInSamples;
+    if (options.maxSeconds > 0.0)
+        numSamples = juce::jlimit ((juce::int64) 1, numSamples,
+                                   (juce::int64) std::llround (options.maxSeconds * reader->sampleRate));
 
-        juce::WavAudioFormat wav;
-        auto writer = wav.createWriterFor (stream,
-                                           juce::AudioFormatWriterOptions{}
-                                               .withSampleRate    (reader->sampleRate)
-                                               .withNumChannels   ((int) reader->numChannels)
-                                               .withBitsPerSample (32));
+    const auto writerOptions = juce::AudioFormatWriterOptions{}
+                                   .withSampleRate  (reader->sampleRate)
+                                   .withNumChannels ((int) reader->numChannels);
 
-        if (writer == nullptr || ! writer->writeFromAudioReader (*reader, 0, reader->lengthInSamples))
-            return false;
-        // The writer destructor finalises the WAV header.
-    }
-
-    // Deflate. Float PCM compresses poorly (a few percent on a typical
-    // impulse response, against roughly 60% for FLAC on the same data), which
-    // is the price of a container that can represent the samples at all.
     juce::MemoryBlock packed;
+    int version = floatFormatVersion;
+
+    if (options.compact)
+        if (const int bits = flacBitsFor (*reader, numSamples); bits > 0)
+        {
+            juce::FlacAudioFormat flac;
+            packed = encodeAudio (flac, *reader, numSamples,
+                                  writerOptions.withBitsPerSample (bits).withQualityOptionIndex (5));
+            if (! packed.isEmpty())
+                version = flacFormatVersion;
+            // Refused (an odd sample rate, say): as float, below.
+        }
+
+    if (version == floatFormatVersion)
     {
+        // 32-bit float WAV in memory. Impulse responses legitimately peak above
+        // digital full scale (a minimum-phase correction filter concentrates its
+        // energy in its first samples and routinely does), and no integer format
+        // can hold that: the earlier FLAC storage clamped those samples and handed
+        // back a different filter. Float32 round-trips them exactly, and is also
+        // exact for 16- and 24-bit sources, whose values all fit a float mantissa.
+        juce::WavAudioFormat wav;
+        const auto wavBytes = encodeAudio (wav, *reader, numSamples, writerOptions.withBitsPerSample (32));
+        if (wavBytes.isEmpty())
+            return false;
+
+        // Deflate. Float PCM compresses poorly (a few percent on a typical
+        // impulse response, against roughly 60% for FLAC on the same data), which
+        // is the price of a container that can represent the samples at all.
         juce::MemoryOutputStream packedStream (packed, false);
         {
             juce::GZIPCompressorOutputStream deflate (packedStream, 9);
@@ -92,7 +152,7 @@ bool EmbeddedAudio::embedFile (juce::ValueTree state,
         container.appendChild (entry, nullptr);
     }
 
-    entry.setProperty (versionProperty, currentFormatVersion, nullptr);
+    entry.setProperty (versionProperty, version, nullptr);
     entry.setProperty (nameProperty, sourceFile.getFileName(), nullptr);
     entry.setProperty (dataProperty,
                        juce::Base64::toBase64 (packed.getData(), packed.getSize()),
@@ -121,7 +181,8 @@ std::unique_ptr<juce::AudioFormatReader> EmbeddedAudio::createReader (const juce
     // hold it, including factory presets compiled into binary data, so it stays
     // readable. Its over-full-scale samples were clamped when they were stored
     // and cannot be recovered here; re-embedding the source file repairs that.
-    if (version == 0)
+    // Version 2 is FLAC again, written only where it is exact.
+    if (version == 0 || version == flacFormatVersion)
     {
         juce::FlacAudioFormat flac;
         return std::unique_ptr<juce::AudioFormatReader> (
@@ -158,6 +219,11 @@ bool EmbeddedAudio::hasEmbedded (const juce::ValueTree& state, const juce::Strin
 juce::String EmbeddedAudio::getEmbeddedName (const juce::ValueTree& state, const juce::String& slotId)
 {
     return findEntry (state, slotId)[nameProperty].toString();
+}
+
+int EmbeddedAudio::getStoredSize (const juce::ValueTree& state, const juce::String& slotId)
+{
+    return findEntry (state, slotId)[dataProperty].toString().length();
 }
 
 void EmbeddedAudio::removeEmbedded (juce::ValueTree state, const juce::String& slotId)

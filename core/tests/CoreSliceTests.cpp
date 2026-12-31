@@ -17,6 +17,11 @@
       8. Nothing after the slice's end is heard.
       9. Tape: one reading rate.
 
+    fxme::SliceMarkers:
+     10. A new detection replaces the found markers only, and brings the same
+         ids back; edits stay in order and apart.
+     11. A draw is even, and adding or removing a marker disturbs no other.
+
     Exit code 0 when everything passes.
 
     Author: Olivier Doaré, github.com/odoare
@@ -25,6 +30,7 @@
 */
 
 #include <FxmeTools/dsp/OnsetDetector.h>
+#include <FxmeTools/synth/SliceMarkers.h>
 #include <FxmeTools/synth/SlicePlayer.h>
 #include <FxmeTools/util/Random.h>
 
@@ -282,12 +288,63 @@ namespace
             check (! p.isPlaying(), "an empty recording does not play");
         }
     }
+
+    void testMarkers()
+    {
+        std::printf ("SliceMarkers\n");
+        fxme::SliceMarkers m (48000, 64);
+        m.setDetected ({ 1000, 9000, 20000 });
+        const int byHand = m.add (15000);
+        check (m.size() == 4 && m[2].id == byHand && ! m[2].automatic && m[0].automatic, "found and placed, in order");
+        check (m.add (15010) < 0 && m.add (-1) < 0 && m.add (48000) < 0, "too close or outside: refused");
+        check (m.endOf (0) == 9000 && m.endOf (3) == 48000, "a slice ends at the next marker, or at the end");
+
+        const int movedId = m[1].id;
+        check (m.move (movedId, 40000) && m[1].id == movedId && m[1].sample == 15000 - 64, "a move stops at its neighbour");
+        m.move (movedId, 9500);
+
+        m.setDetected ({ 1000 });
+        check (m.size() == 3 && m.indexOf (movedId) == 1 && m.indexOf (byHand) == 2, "a new detection leaves what was touched");
+        m.setDetected ({ 1000, 9000, 20000 });
+        check (m.size() == 4 && m[1].sample == 9500 && m[3].id == 20000, "and does not double what was moved");
+
+        fxme::SliceMarkers copy (48000, 64);
+        for (const auto& k : m.all())
+            copy.restore (k);
+        check (copy == m && ! copy.restore (m[0]), "saved and restored");
+
+        fxme::SliceMarkers d (48000, 64);
+        d.setDetected ({ 0, 5000, 10000, 15000 });
+        auto more = d;
+        const int added = more.add (12000);
+        constexpr int n = 20000;
+        int counts[4] {};
+        int toAdded = 0;
+        bool stable = true;
+        for (int i = 0; i < n; ++i)
+        {
+            const auto key = fxme::detrand::mix (7, (std::uint64_t) i);
+            const int a = d.draw (key), b = more.draw (key);
+            ++counts[a];
+            if (more[b].id == added)
+                ++toAdded;
+            else
+                stable = stable && more[b].id == d[a].id;
+        }
+        bool even = std::abs (toAdded - n / 5) < n / 50;
+        for (int c : counts)
+            even = even && std::abs (c - n / 4) < n / 50;
+        check (even, "every marker as likely");
+        check (stable, "a marker added changes only the draws it takes");
+        check (fxme::SliceMarkers (100).draw (1) == -1, "nothing to draw without markers");
+    }
 }
 
 int main()
 {
     testOnsets();
     testPlayer();
+    testMarkers();
     std::printf ("%d failed\n", failures);
     return failures == 0 ? 0 : 1;
 }

@@ -236,6 +236,13 @@ public:
         repaint();
     }
 
+    /** The window shown (display time). */
+    double getTimeWindowStart() const noexcept          { return effectiveViewStartS(); }
+    double getTimeWindowLength() const noexcept         { return viewLengthS; }
+
+    /** A buffer source's length. */
+    int getNumSamples() const noexcept                  { return audio.getNumSamples(); }
+
     /** Vertical range: the plot spans ±maxAbs, or, on a decibel axis, 0 dB
         sits at maxAbs and the axis runs down to the floor. */
     void setAmplitudeRange (float maxAbs)
@@ -410,11 +417,24 @@ private:
     //==========================================================================
     // Geometry & mapping
 
+protected:      // for a subclass that draws or edits on the plot
     juce::Rectangle<float> getPlotArea() const
     {
         return getLocalBounds().toFloat().reduced (8.0f)
                    .withTrimmedLeft (34.0f).withTrimmedBottom (14.0f);
     }
+
+    float timeToX (double t, juce::Rectangle<float> r) const
+    {
+        return r.getX() + (float) ((t - effectiveViewStartS()) / viewLengthS) * r.getWidth();
+    }
+
+    double xToTime (float x, juce::Rectangle<float> r) const
+    {
+        return effectiveViewStartS() + (double) ((x - r.getX()) / r.getWidth()) * viewLengthS;
+    }
+
+private:
 
     double fullStartS() const
     {
@@ -443,19 +463,9 @@ private:
     }
 
     // Tap mode: the window always ends "now" (t = 0).
-    double effectiveViewStartS() const
+    double effectiveViewStartS() const noexcept
     {
         return tap != nullptr ? -viewLengthS : viewStartS;
-    }
-
-    float timeToX (double t, juce::Rectangle<float> r) const
-    {
-        return r.getX() + (float) ((t - effectiveViewStartS()) / viewLengthS) * r.getWidth();
-    }
-
-    double xToTime (float x, juce::Rectangle<float> r) const
-    {
-        return effectiveViewStartS() + (double) ((x - r.getX()) / r.getWidth()) * viewLengthS;
     }
 
     float ampToY (float v, juce::Rectangle<float> r) const

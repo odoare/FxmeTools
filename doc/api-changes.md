@@ -11,6 +11,23 @@ project after a break.
 
 ---
 
+## New: `components/WaveformMarkerEditor.h`, `synth/SliceMarkers.h`; `EmbeddedAudio` can store FLAC again (2026-12-31)
+
+Additive, **no consumer action**.
+
+- `fxme::SliceMarkers` (core): the markers of a recording, found or placed by hand, each with a permanent id, and a random draw among them that
+  adding or removing one does not reshuffle. Test: `core/tests/CoreSliceTests.cpp`.
+- `fxme::WaveformMarkerEditor`: a `WaveformDisplay` on which they are added, moved and removed. Its wheel zooms in time (`WaveformDisplay`'s zooms
+  the amplitude). `WaveformDisplay` gains `getTimeWindowStart()`, `getTimeWindowLength()`, `getNumSamples()`, and its plot
+  geometry is `protected`.
+- `EmbeddedAudio::embedFile()` has an overload with `EmbedOptions`: `compact` stores FLAC where it is exact (integer files up to 24 bits; decoded
+  MP3 and Ogg below full scale in 24 bits), as **version 2**, and `maxSeconds` keeps the start of a longer file. The former signature still
+  writes version 1. A build older than this one does not read version 2: a plugin that turns `compact` on for audio it already
+  stored makes sessions its older releases open without that audio. `getStoredSize()` is new.
+- Tests of the last two: `tests/audio/` (`FxmeToolsAudioTests`), built from a consumer; Mango adds it with `-DMANGO_BUILD_TESTS=ON`.
+
+First user: Mango's Player effect, which **needs this revision or later: update its pin**.
+
 ## New: `dsp/OnsetDetector.h`, `synth/SlicePlayer.h` (core) (2026-12-31)
 
 Additive, **no consumer action**. `fxme::OnsetDetector` finds the attacks of a recording, to place markers on it: `analyse()` once, then `pick()`

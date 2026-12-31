@@ -117,6 +117,7 @@ BEGIN_JUCE_MODULE_DECLARATION
 #include <FxmeTools/synth/WavetableCache.h>
 #include <FxmeTools/synth/WavetableReader.h>
 #include <FxmeTools/synth/MipmappedBuffer.h>
+#include <FxmeTools/synth/SliceMarkers.h>
 #include <FxmeTools/synth/SlicePlayer.h>
 #include <FxmeTools/synth/SourceAnalysis.h>
 #include <FxmeTools/synth/CurveAdsr.h>
@@ -149,6 +150,7 @@ BEGIN_JUCE_MODULE_DECLARATION
 #include "components/CircularSpectrum.h"
 #include "components/SpectrumRegionEditor.h"
 #include "components/WaveformDisplay.h"
+#include "components/WaveformMarkerEditor.h"
 #include "components/SpectrogramDisplay.h"
 #include "components/ComponentSnapshot.h"
 #include "components/SplMeterComponent.h"
