@@ -11,6 +11,7 @@
 */
 
 #include "PresetManager.h"
+#include <set>
 #include "ModulePresetLibrary.h"
 
 namespace fxme
@@ -194,6 +195,23 @@ bool PresetManager::loadPreset (const Preset& preset)
     return xml != nullptr && applyStateXml (*xml, preset);
 }
 
+void PresetManager::addMissingParameters (juce::ValueTree& state, const juce::AudioProcessorValueTreeState& apvts)
+{
+    // The names AudioProcessorValueTreeState gives them.
+    static const juce::Identifier type ("PARAM"), id ("id"), value ("value");
+
+    std::set<juce::String> present;
+    for (const auto& child : state)
+        if (child.hasType (type))
+            present.insert (child[id].toString());
+
+    for (auto* p : apvts.processor.getParameters())
+        if (auto* parameter = dynamic_cast<juce::RangedAudioParameter*> (p))
+            if (apvts.getParameter (parameter->paramID) == parameter && present.count (parameter->paramID) == 0)
+                state.appendChild ({ type, { { id, parameter->paramID },
+                                             { value, parameter->convertFrom0to1 (parameter->getDefaultValue()) } } }, nullptr);
+}
+
 bool PresetManager::applyStateXml (const juce::XmlElement& xml, const Preset& preset)
 {
     if (! xml.hasTagName (apvts.state.getType()))
@@ -202,6 +220,8 @@ bool PresetManager::applyStateXml (const juce::XmlElement& xml, const Preset& pr
     auto newState = juce::ValueTree::fromXml (xml);
     newState.setProperty (presetNameProperty, preset.name, nullptr);
     newState.setProperty (presetIsFactoryProperty, preset.isFactory, nullptr);
+    if (resetsMissing)
+        addMissingParameters (newState, apvts);
 
     {
         const juce::ScopedValueSetter<bool> svs (suppressDirty, true);

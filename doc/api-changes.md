@@ -11,6 +11,15 @@ project after a break.
 
 ---
 
+## `PresetManager`: parameters missing from a preset can go to their defaults (2027-01-01)
+
+Additive, off by default. A preset saved before a parameter existed leaves that parameter where the user last left it
+(`AudioProcessorValueTreeState` only resets what the state mentions), so the same preset does not always sound the same.
+`setResetsMissingParameters (true)` gives such parameters their defaults on a preset load, and the static `addMissingParameters (state, apvts)`
+does it for `setStateInformation`, before `replaceState()`. **No consumer action**, but worth turning on in every plugin that has gained parameters
+since its first release; factory presets then need no editing when a parameter is added. First user: Mango, which **needs this
+revision or later: update its pin**.
+
 ## New: `components/WaveformMarkerEditor.h`, `synth/SliceMarkers.h`; `EmbeddedAudio` can store FLAC again (2026-12-31)
 
 Additive, **no consumer action**.

@@ -153,6 +153,17 @@ public:
         depends on the side state now inside apvts.state. */
     std::function<void()> onAfterLoad;
 
+    /** What a preset says nothing of: with `shouldReset`, a parameter it does
+        not contain (added to the plugin since the preset was saved) goes to
+        its default. Off by default: it keeps its current value, so the same
+        preset sounds different depending on what was there before. */
+    void setResetsMissingParameters (bool shouldReset) noexcept { resetsMissing = shouldReset; }
+
+    /** The same for a state read elsewhere (setStateInformation): adds the
+        parameters of `apvts` that `state` does not contain, at their
+        defaults. Call it before replaceState(). */
+    static void addMissingParameters (juce::ValueTree& state, const juce::AudioProcessorValueTreeState& apvts);
+
     //==========================================================================
     // Current preset info
     // (getCurrentFactoryIndex() and getCurrentUserIndex(), -1 when the
@@ -185,6 +196,7 @@ private:
 
     std::vector<Preset> factoryPresets, userPresets;
     std::atomic<bool> dirty { false };
+    bool resetsMissing = false;
     bool suppressDirty = false;
 
     JUCE_DECLARE_WEAK_REFERENCEABLE (PresetManager)
