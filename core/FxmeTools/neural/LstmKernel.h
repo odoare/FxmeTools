@@ -18,15 +18,16 @@ struct LstmKernelJob
 {
     static constexpr int lanes = 16;            // streams at once: two AVX registers, four of SSE or NEON
 
-    int hidden = 0, steps = 0;
-    const float* weights = nullptr;             // 4 H rows [x, h..., 1] of i, f, g, o in turn, then w, b
+    int hidden = 0, steps = 0, layers = 1;
+    const float* weights = nullptr;             // for each layer, 4 H rows [its inputs..., h..., 1] of i, f, g, o in turn; then w, b
     const float *x = nullptr, *target = nullptr;            // [step][lane]
-    float *h = nullptr, *c = nullptr;           // [steps + 1][H][lane]: the first is given
-    float *gates = nullptr, *y = nullptr;       // [steps][4 H][lane], [steps][lane]
+    float *h = nullptr, *c = nullptr;           // [layer][steps + 1][H][lane]: the first is given
+    float *gates = nullptr, *y = nullptr;       // [layer][steps][4 H][lane], [steps][lane]
 
     // For the gradient, added to what is there; null: forwards only.
     float* gradient = nullptr;
     float *dy = nullptr, *scratch = nullptr;    // [steps][lane], 7 H lanes
+    float *below = nullptr;                     // [2][steps][H][lane], for more than one layer
     float lastError[lanes] = {};                // before the first step
     float emphasis = 0.85f, weightPlain = 1.0f, weightSharp = 0.0f;
     float loss = 0.0f;                          // the sum of the squared errors, added

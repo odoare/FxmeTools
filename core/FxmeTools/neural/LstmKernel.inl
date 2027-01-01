@@ -2,7 +2,7 @@
   ------------------------------------------------------------------------------
     LstmKernel.inl
 
-    The work of LstmTrainer: a one-layer LSTM over a stretch of `lanes` streams
+    The work of LstmTrainer: an LSTM of one or more layers over a stretch of `lanes` streams
     at once, forwards, and backwards for the gradient; and that of LstmPlayer, a layer for one sample. Plain loops over the
     lanes, for the compiler to vectorise. Compiled twice, for any CPU
     (LstmKernel.cpp) and for AVX2 (LstmKernelAvx2.cpp), each in the namespace
@@ -30,27 +30,34 @@ static inline float squash (float x) noexcept               // fastTanh (Lstm.h)
     return p / (4.89352518554385e-03f + q * (2.26843463243900e-03f + q * (1.18534705686654e-04f + q * 1.19825839466702e-06f)));
 }
 
-void run (LstmKernelJob& job) noexcept
+/** One layer over the stretch. */
+struct Layer
 {
-    const int H = job.hidden, T = job.steps, row = H + 2;
-    const float *W = job.weights, *w = W + 4 * H * row;
-    float *hs = job.h, *cs = job.c, *gs = job.gates, *ys = job.y;
+    int H, n, T;                                // n inputs
+    const float *W, *x;                         // 4 H rows [inputs..., h..., 1]; [step][n][lane]
+    float *h, *c, *g;                           // [T + 1][H][lane], twice; [T][4 H][lane]
+};
 
-    // Forwards. h, c: what each step starts from, then what the last leaves.
-    for (int t = 0; t < T; ++t)
+static inline void forwards (const Layer& L) noexcept
+{
+    const int H = L.H, n = L.n, row = n + H + 1;
+    for (int t = 0; t < L.T; ++t)
     {
-        const float *x = job.x + t * B, *h0 = hs + t * H * B, *c0 = cs + t * H * B;
-        float *h1 = hs + (t + 1) * H * B, *c1 = cs + (t + 1) * H * B, *G = gs + t * 4 * H * B, *y = ys + t * B;
+        const float *x = L.x + t * n * B, *h0 = L.h + t * H * B, *c0 = L.c + t * H * B;
+        float *h1 = L.h + (t + 1) * H * B, *c1 = L.c + (t + 1) * H * B, *G = L.g + t * 4 * H * B;
         for (int o = 0; o < 4 * H; ++o)
         {
-            const float* r = W + o * row;
-            const float w0 = r[0], bias = r[H + 1], scale = o / H == 2 ? 1.0f : 0.5f;
+            const float* r = L.W + o * row;
+            const float bias = r[n + H], scale = o / H == 2 ? 1.0f : 0.5f;
             float a[B];
             for (int b = 0; b < B; ++b)
-                a[b] = bias + w0 * x[b];
+                a[b] = bias;
+            for (int j = 0; j < n; ++j)
+                for (int b = 0; b < B; ++b)
+                    a[b] += r[j] * x[j * B + b];
             for (int j = 0; j < H; ++j)
             {
-                const float v = r[j + 1];
+                const float v = r[n + j];
                 const float* h = h0 + j * B;
                 for (int b = 0; b < B; ++b)
                     a[b] += v * h[b];
@@ -62,19 +69,111 @@ void run (LstmKernelJob& job) noexcept
                 for (int b = 0; b < B; ++b)
                     g[b] = 0.5f + 0.5f * g[b];
         }
-        for (int b = 0; b < B; ++b)
-            y[b] = w[H];
         for (int k = 0; k < H; ++k)
         {
-            const float v = w[k];
             const float *i = G + k * B, *f = G + (H + k) * B, *g = G + (2 * H + k) * B, *o = G + (3 * H + k) * B, *c = c0 + k * B;
             float *cn = c1 + k * B, *hn = h1 + k * B;
             for (int b = 0; b < B; ++b)
             {
                 cn[b] = f[b] * c[b] + i[b] * g[b];
                 hn[b] = o[b] * squash (cn[b]);
-                y[b] += v * hn[b];
             }
+        }
+    }
+}
+
+/** `up`: the loss by each h it leaves, [T][H][lane]; `down`: by each input, null if nobody asks. */
+static inline void backwards (const Layer& L, const float* up, float* down, float* grad, float* scratch) noexcept
+{
+    const int H = L.H, n = L.n, row = n + H + 1;
+    float *dh = scratch, *dc = dh + H * B, *nh = dc + H * B, *da = nh + H * B;
+    for (int k = 0; k < 2 * H * B; ++k)
+        dh[k] = 0.0f;
+    for (int t = L.T - 1; t >= 0; --t)
+    {
+        const float *x = L.x + t * n * B, *h0 = L.h + t * H * B, *c0 = L.c + t * H * B, *c1 = L.c + (t + 1) * H * B, *G = L.g + t * 4 * H * B, *u = up + t * H * B;
+        for (int k = 0; k < H; ++k)
+        {
+            const float *i = G + k * B, *f = G + (H + k) * B, *g = G + (2 * H + k) * B, *o = G + (3 * H + k) * B, *c = c0 + k * B, *cn = c1 + k * B, *e = u + k * B;
+            float *Dh = dh + k * B, *Dc = dc + k * B, *ai = da + k * B, *af = da + (H + k) * B, *ag = da + (2 * H + k) * B, *ao = da + (3 * H + k) * B;
+            for (int b = 0; b < B; ++b)
+            {
+                const float D = Dh[b] + e[b], th = squash (cn[b]), C = Dc[b] + D * o[b] * (1.0f - th * th);
+                ai[b] = C * g[b] * i[b] * (1.0f - i[b]);
+                af[b] = C * c[b] * f[b] * (1.0f - f[b]);
+                ag[b] = C * i[b] * (1.0f - g[b] * g[b]);
+                ao[b] = D * th * o[b] * (1.0f - o[b]);
+                Dc[b] = C * f[b];
+            }
+        }
+        for (int k = 0; k < H * B; ++k)
+            nh[k] = 0.0f;
+        float* dx = down != nullptr ? down + t * n * B : nullptr;
+        if (dx != nullptr)
+            for (int k = 0; k < n * B; ++k)
+                dx[k] = 0.0f;
+        for (int o = 0; o < 4 * H; ++o)
+        {
+            const float *a = da + o * B, *r = L.W + o * row;
+            float* q = grad + o * row;
+            float s1 = 0.0f;
+            for (int b = 0; b < B; ++b)
+                s1 += a[b];
+            q[n + H] += s1;
+            for (int j = 0; j < n; ++j)
+            {
+                float s = 0.0f;
+                for (int b = 0; b < B; ++b)
+                    s += a[b] * x[j * B + b];
+                q[j] += s;
+                if (dx != nullptr)
+                    for (int b = 0; b < B; ++b)
+                        dx[j * B + b] += r[j] * a[b];
+            }
+            for (int j = 0; j < H; ++j)
+            {
+                const float v = r[n + j];
+                const float* h = h0 + j * B;
+                float* m = nh + j * B;
+                float s = 0.0f;
+                for (int b = 0; b < B; ++b)
+                {
+                    s += a[b] * h[b];
+                    m[b] += v * a[b];
+                }
+                q[n + j] += s;
+            }
+        }
+        float* swap = dh;
+        dh = nh;
+        nh = swap;
+    }
+}
+
+void run (LstmKernelJob& job) noexcept
+{
+    const int H = job.hidden, T = job.steps, wide = H * B, first = 4 * H * (H + 2), other = 4 * H * (2 * H + 1);
+    const auto layer = [&] (int l) noexcept
+    {
+        return Layer { H, l == 0 ? 1 : H, T, job.weights + (l == 0 ? 0 : first + (l - 1) * other), l == 0 ? job.x : job.h + ((l - 1) * (T + 1) + 1) * wide,
+                       job.h + l * (T + 1) * wide, job.c + l * (T + 1) * wide, job.gates + l * T * 4 * wide };
+    };
+    const int head = first + (job.layers - 1) * other;
+    const float *w = job.weights + head, *top = job.h + ((job.layers - 1) * (T + 1) + 1) * wide;
+    float* ys = job.y;
+    for (int l = 0; l < job.layers; ++l)
+        forwards (layer (l));
+    for (int t = 0; t < T; ++t)
+    {
+        float* y = ys + t * B;
+        for (int b = 0; b < B; ++b)
+            y[b] = w[H];
+        for (int k = 0; k < H; ++k)
+        {
+            const float v = w[k];
+            const float* h = top + t * wide + k * B;
+            for (int b = 0; b < B; ++b)
+                y[b] += v * h[b];
         }
     }
     if (job.gradient == nullptr)
@@ -105,15 +204,11 @@ void run (LstmKernelJob& job) noexcept
     for (int b = 0; b < B; ++b)
         job.lastError[b] = ys[(T - 1) * B + b] - job.target[(T - 1) * B + b];
 
-    // Backwards.
-    float *grad = job.gradient, *gw = grad + 4 * H * row;
-    float *dh = job.scratch, *dc = dh + H * B, *nh = dc + H * B, *da = nh + H * B;
-    for (int k = 0; k < 2 * H * B; ++k)
-        dh[k] = 0.0f;
-    for (int t = T - 1; t >= 0; --t)
+    // Backwards, from the last layer.
+    float *up = job.below, *down = up + T * wide, *gw = job.gradient + head;
+    for (int t = 0; t < T; ++t)
     {
-        const float *x = job.x + t * B, *h0 = hs + t * H * B, *c0 = cs + t * H * B, *h1 = hs + (t + 1) * H * B, *c1 = cs + (t + 1) * H * B,
-                    *G = gs + t * 4 * H * B, *e = dy + t * B;
+        const float* e = dy + t * B;
         float all = 0.0f;
         for (int b = 0; b < B; ++b)
             all += e[b];
@@ -121,52 +216,22 @@ void run (LstmKernelJob& job) noexcept
         for (int k = 0; k < H; ++k)
         {
             const float v = w[k];
-            const float *i = G + k * B, *f = G + (H + k) * B, *g = G + (2 * H + k) * B, *o = G + (3 * H + k) * B, *c = c0 + k * B, *cn = c1 + k * B, *hn = h1 + k * B;
-            float *Dh = dh + k * B, *Dc = dc + k * B, *ai = da + k * B, *af = da + (H + k) * B, *ag = da + (2 * H + k) * B, *ao = da + (3 * H + k) * B;
-            float sum = 0.0f;
+            const float* h = top + t * wide + k * B;
+            float *u = up + t * wide + k * B, sum = 0.0f;
             for (int b = 0; b < B; ++b)
             {
-                sum += e[b] * hn[b];
-                const float D = Dh[b] + v * e[b], th = squash (cn[b]), C = Dc[b] + D * o[b] * (1.0f - th * th);
-                ai[b] = C * g[b] * i[b] * (1.0f - i[b]);
-                af[b] = C * c[b] * f[b] * (1.0f - f[b]);
-                ag[b] = C * i[b] * (1.0f - g[b] * g[b]);
-                ao[b] = D * th * o[b] * (1.0f - o[b]);
-                Dc[b] = C * f[b];
+                sum += e[b] * h[b];
+                u[b] = v * e[b];
             }
             gw[k] += sum;
         }
-        for (int k = 0; k < H * B; ++k)
-            nh[k] = 0.0f;
-        for (int o = 0; o < 4 * H; ++o)
-        {
-            const float *a = da + o * B, *r = W + o * row;
-            float* q = grad + o * row;
-            float s0 = 0.0f, s1 = 0.0f;
-            for (int b = 0; b < B; ++b)
-            {
-                s0 += a[b] * x[b];
-                s1 += a[b];
-            }
-            q[0] += s0;
-            q[H + 1] += s1;
-            for (int j = 0; j < H; ++j)
-            {
-                const float v = r[j + 1];
-                const float* h = h0 + j * B;
-                float* n = nh + j * B;
-                float s = 0.0f;
-                for (int b = 0; b < B; ++b)
-                {
-                    s += a[b] * h[b];
-                    n[b] += v * a[b];
-                }
-                q[j + 1] += s;
-            }
-        }
-        float* swap = dh;
-        dh = nh;
-        nh = swap;
+    }
+    for (int l = job.layers - 1; l >= 0; --l)
+    {
+        backwards (layer (l), up, l > 0 ? down : nullptr, job.gradient + (l == 0 ? 0 : first + (l - 1) * other), job.scratch);
+        float* swap = up;
+        up = down;
+        down = swap;
     }
 }
 

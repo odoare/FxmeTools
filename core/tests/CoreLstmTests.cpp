@@ -8,8 +8,9 @@
          fill the vector registers and sizes that do not, on one layer and two.
       2. An attempt moves nothing; reset() is what a long silence leaves; a state
          is taken over exactly; none of it allocates.
-      3. The gradient of the trainer, seen from outside: a saturation with a
-         memory is learnt to better than -20 dB in a few seconds.
+      3. The gradient of the trainer's loops is that of numerical differences, on
+         one, two and three layers, and a saturation with a memory is learnt
+         to better than -20 dB in a few seconds, on one layer and on two.
       4. It stops when told, and refuses silence and sounds too short.
       5. A model that is not valid is refused, and plays silence.
 
@@ -20,6 +21,7 @@
   ------------------------------------------------------------------------------
 */
 
+#include <FxmeTools/neural/LstmKernel.h>
 #include <FxmeTools/neural/LstmTrainer.h>
 
 #include <algorithm>
@@ -106,6 +108,64 @@ static std::vector<double> plainly (const LstmModel& m, const std::vector<float>
     return y;
 }
 
+/** The largest error of the gradient, over its largest number. */
+static double gradientError (int layers, void (*kernel) (LstmKernelJob&) noexcept)
+{
+    constexpr int H = 5, T = 12, B = LstmKernelJob::lanes, wide = H * B;
+    const auto many = [] (int n) { return std::vector<float> ((std::size_t) n); };
+    const int count = 4 * H * (H + 2) + (layers - 1) * 4 * H * (2 * H + 1) + H + 1;
+    auto w = many (count), gradient = many (count), x = many (T * B), target = many (T * B), y = many (T * B), dy = many (T * B);
+    auto h = many (layers * (T + 1) * wide), c = h, gates = many (layers * T * 4 * wide), scratch = many (7 * wide), below = many (2 * T * wide);
+    std::mt19937 random (3);
+    std::normal_distribution<float> dice (0.0f, 0.5f);
+    for (auto* v : { &w, &x, &target })
+        for (auto& f : *v)
+            f = dice (random);
+    LstmKernelJob job;
+    job.hidden = H;
+    job.steps = T;
+    job.layers = layers;
+    job.weights = w.data();
+    job.x = x.data();
+    job.target = target.data();
+    job.h = h.data();
+    job.c = c.data();
+    job.gates = gates.data();
+    job.y = y.data();
+    job.dy = dy.data();
+    job.scratch = scratch.data();
+    job.below = below.data();
+    job.weightSharp = 0.5f;
+    const auto loss = [&]
+    {
+        job.gradient = nullptr;
+        kernel (job);
+        double sum = 0.0;
+        for (int b = 0; b < B; ++b)
+            for (int t = 0; t < T; ++t)
+            {
+                const auto error = [&] (int at) { return at < 0 ? 0.0 : (double) y[(std::size_t) (at * B + b)] - target[(std::size_t) (at * B + b)]; };
+                sum += std::pow (error (t), 2.0) + 0.5 * std::pow (error (t) - job.emphasis * error (t - 1), 2.0);
+            }
+        return sum;
+    };
+    job.gradient = gradient.data();
+    kernel (job);
+    double worst = 0.0, most = 0.0;
+    for (std::size_t i = 0; i < w.size(); ++i)
+    {
+        const float was = w[i], move = 3.0e-3f;
+        w[i] = was + move;
+        const double more = loss();
+        w[i] = was - move;
+        const double slope = (more - loss()) / (2.0 * move);
+        w[i] = was;
+        worst = std::max (worst, std::abs (slope - gradient[i]));
+        most = std::max (most, std::abs (slope));
+    }
+    return worst / most;
+}
+
 static double decibels (double wrong, double power) { return 10.0 * std::log10 (std::max (wrong, 1.0e-30) / std::max (power, 1.0e-30)); }
 
 int main()
@@ -165,7 +225,18 @@ int main()
                "the text of a .nam file", (double) text.size());
     }
 
-    // 3. The trainer: a low-pass, a bent curve, a DC block.
+    // 3. The gradient, then the trainer.
+    for (int layers = 1; layers <= 3; ++layers)
+        for (const bool fast : { false, true })
+            if (! fast || LstmTrainer::isFast())
+            {
+                char text[80];
+                std::snprintf (text, sizeof text, "gradient, %d layers%s", layers, fast ? ", AVX2" : "");
+                const double off = gradientError (layers, fast ? lstmAvx2::run : lstmGeneric::run);
+                check (off < 2.0e-3, text, off);
+            }
+
+    // A low-pass, a bent curve, a DC block.
     {
         const auto play = [&] (std::size_t length, std::vector<float>& in, std::vector<float>& out)
         {
@@ -189,25 +260,29 @@ int main()
         LstmTrainer::Options options;
         options.hidden = 12;
         options.threads = 2;
-        LstmTrainer trainer (in, out, testIn, testOut, 48000.0, options);
-        int told = 0;
-        check (trainer.run (12.0, nullptr, [&] (const LstmTrainer::Progress&) { ++told; }), "the trainer runs");
-        check (told >= 5, "  it says where it is", told);
-        check (trainer.getError() < (LstmTrainer::isFast() ? -20.0 : -14.0), "  a saturation with a memory, dB", trainer.getError());
-        const auto m = std::make_shared<const LstmModel> (trainer.getModel());
-        check (m->isValid() && m->hidden == 12, "  a valid model");
-        LstmPlayer player (m);
-        double wrong = 0.0, power = 0.0;
-        for (std::size_t n = 0; n < testIn.size(); ++n)
+        for (const int layers : { 1, 2 })
         {
-            const double e = player.process (testIn[n]) - testOut[n];
-            if (n >= 4800)
+            options.layers = layers;
+            LstmTrainer trainer (in, out, testIn, testOut, 48000.0, options);
+            int told = 0;
+            check (trainer.run (12.0, nullptr, [&] (const LstmTrainer::Progress&) { ++told; }), layers == 1 ? "the trainer runs, one layer" : "the trainer runs, two layers");
+            check (told >= 5, "  it says where it is", told);
+            check (trainer.getError() < (LstmTrainer::isFast() ? -20.0 : -14.0), "  a saturation with a memory, dB", trainer.getError());
+            const auto m = std::make_shared<const LstmModel> (trainer.getModel());
+            check (m->isValid() && m->hidden == 12 && m->layers == layers, "  a valid model");
+            LstmPlayer player (m);
+            double wrong = 0.0, power = 0.0;
+            for (std::size_t n = 0; n < testIn.size(); ++n)
             {
-                wrong += e * e;
-                power += (double) testOut[n] * testOut[n];
+                const double e = player.process (testIn[n]) - testOut[n];
+                if (n >= 4800)
+                {
+                    wrong += e * e;
+                    power += (double) testOut[n] * testOut[n];
+                }
             }
+            check (std::abs (decibels (wrong, power) - trainer.getError()) < 1.0, "  the player's error is the one it said", decibels (wrong, power));
         }
-        check (std::abs (decibels (wrong, power) - trainer.getError()) < 1.0, "  the player's error is the one it said", decibels (wrong, power));
 
         // 4.
         std::atomic<bool> stop { true };

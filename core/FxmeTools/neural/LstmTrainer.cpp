@@ -34,7 +34,7 @@ namespace fxme::neural
 namespace
 {
     constexpr int B = LstmKernelJob::lanes;
-    constexpr int T = 256;
+    constexpr int T = 256;                      // samples between two steps
 
     /** Denormals as zeros, on this thread, for as long as this lives. */
     struct NoDenormals
@@ -120,7 +120,7 @@ struct LstmTrainer::Impl
     std::vector<float> x, y, testX, testY;
     double rate = 48000.0, scale = 1.0;         // y is over it
     Options options;
-    int H = 16, row = 18;
+    int H = 16, layers = 1;
     void (*kernel) (LstmKernelJob&) noexcept = lstmGeneric::run;
 
     std::vector<float> w, best;
@@ -130,22 +130,29 @@ struct LstmTrainer::Impl
     /** What one thread works in: `lanes` streams. */
     struct Stretch
     {
-        std::vector<float> in, target, h, c, gates, out, dy, scratch, gradient;
+        std::vector<float> in, target, h, c, gates, out, dy, scratch, below, gradient;
+        int H = 0, layers = 1;
         LstmKernelJob job;
         std::vector<std::size_t> at;            // where each stream is
         double loss = 0.0;                      // of the test
 
-        void prepare (int H, int parameters)
+        /** No parameters: it will not be asked for the gradient. */
+        void prepare (int hidden, int howMany, int parameters)
         {
+            H = hidden;
+            layers = howMany;
+            const std::size_t deep = (std::size_t) layers;
             const std::size_t block = (std::size_t) (T * B), wide = (std::size_t) (H * B);
             for (auto* v : { &in, &target, &out, &dy })
                 v->assign (block, 0.0f);
-            h.assign ((std::size_t) (T + 1) * wide, 0.0f);
+            h.assign (deep * (std::size_t) (T + 1) * wide, 0.0f);
             c.assign (h.size(), 0.0f);
-            gates.assign ((std::size_t) T * 4 * wide, 0.0f);
+            gates.assign (deep * (std::size_t) T * 4 * wide, 0.0f);
             scratch.assign (7 * wide, 0.0f);
             gradient.assign ((std::size_t) parameters, 0.0f);
+            below.assign (parameters > 0 ? 2 * (std::size_t) T * wide : 0, 0.0f);
             job.hidden = H;
+            job.layers = layers;
             job.steps = T;
             job.x = in.data();
             job.target = target.data();
@@ -155,23 +162,40 @@ struct LstmTrainer::Impl
             job.y = out.data();
             job.dy = dy.data();
             job.scratch = scratch.data();
+            job.below = below.data();
         }
         /** Each stream goes on from where the last stretch left it. */
-        void carry (int H)
+        void carry()
         {
-            const auto from = (std::ptrdiff_t) (T * H * B), size = (std::ptrdiff_t) (H * B);
-            std::copy (h.begin() + from, h.begin() + from + size, h.begin());
-            std::copy (c.begin() + from, c.begin() + from + size, c.begin());
+            const std::ptrdiff_t size = H * B;
+            for (int l = 0; l < layers; ++l)
+                for (auto* v : { &h, &c })
+                {
+                    const auto from = v->begin() + (std::ptrdiff_t) l * (T + 1) * size;
+                    std::copy (from + T * size, from + (T + 1) * size, from);
+                }
         }
-        void clear (int H, int lane)
+        void clear (int lane)
         {
-            for (int k = 0; k < H; ++k)
-                h[(std::size_t) (k * B + lane)] = c[(std::size_t) (k * B + lane)] = 0.0f;
+            for (int l = 0; l < layers; ++l)
+                for (int k = 0; k < H; ++k)
+                {
+                    const auto i = (std::size_t) ((l * (T + 1) * H + k) * B + lane);
+                    h[i] = c[i] = 0.0f;
+                }
             job.lastError[lane] = 0.0f;
         }
     };
 
-    int parameters() const noexcept { return 4 * H * row + H + 1; }
+    /** A row of a layer's weights: its inputs, its h, 1. */
+    int rowOf (int layer) const noexcept { return (layer == 0 ? 1 : H) + H + 1; }
+    int parameters() const noexcept
+    {
+        int n = H + 1;
+        for (int l = 0; l < layers; ++l)
+            n += 4 * H * rowOf (l);
+        return n;
+    }
 
     /** The error on the test sound, in dB. Each lane of each thread has a part of it,
         and listens to what comes just before. */
@@ -188,8 +212,8 @@ struct LstmTrainer::Impl
             s.loss = 0.0;
             s.job.weights = w.data();
             s.job.gradient = nullptr;
-            std::fill (s.h.begin(), s.h.begin() + H * B, 0.0f);
-            std::fill (s.c.begin(), s.c.begin() + H * B, 0.0f);
+            for (int b = 0; b < B; ++b)
+                s.clear (b);
             for (long k = -warm; k < part; k += T)
             {
                 for (int t = 0; t < T; ++t)
@@ -206,7 +230,7 @@ struct LstmTrainer::Impl
                             const double d = s.out[(std::size_t) (t * B + b)] - testY[(std::size_t) (((long) index * B + b) * part + k + t)];
                             s.loss += d * d;
                         }
-                s.carry (H);
+                s.carry();
             }
         });
         double sum = 0.0;
@@ -229,7 +253,7 @@ LstmTrainer::LstmTrainer (std::vector<float> in, std::vector<float> out, std::ve
     m.rate = sampleRate > 0.0 ? sampleRate : 48000.0;
     m.options = o;
     m.H = std::min (std::max (o.hidden, 1), LstmModel::maxHidden);
-    m.row = m.H + 2;
+    m.layers = std::min (std::max (o.layers, 1), LstmModel::maxLayers);
     if (isFast())
         m.kernel = lstmAvx2::run;
 
@@ -251,8 +275,9 @@ LstmTrainer::LstmTrainer (std::vector<float> in, std::vector<float> out, std::ve
     m.w.resize ((std::size_t) m.parameters());
     for (auto& v : m.w)
         v = normal (random);
-    for (int k = 0; k < m.H; ++k)
-        m.w[(std::size_t) ((m.H + k) * m.row + m.H + 1)] = 1.5f;          // it remembers, to begin with
+    for (int l = 0, at = 0; l < m.layers; at += 4 * m.H * m.rowOf (l), ++l)
+        for (int k = 0; k < m.H; ++k)
+            m.w[(std::size_t) (at + (m.H + k + 1) * m.rowOf (l) - 1)] = 1.5f;           // it remembers, to begin with
     m.best = m.w;
 }
 
@@ -273,14 +298,20 @@ LstmModel LstmTrainer::getModel() const
     model.sampleRate = m.rate;
     if (! m.usable)
         return model;
-    for (int o = 0; o < 4 * m.H; ++o)
-        for (int i = 0; i <= m.H; ++i)
-            model.weights.push_back (m.best[(std::size_t) (o * m.row + i)]);
-    for (int o = 0; o < 4 * m.H; ++o)
-        model.weights.push_back (m.best[(std::size_t) (o * m.row + m.H + 1)]);
-    model.weights.insert (model.weights.end(), (std::size_t) (2 * m.H), 0.0f);
+    model.layers = m.layers;
+    const float* w = m.best.data();
+    for (int l = 0; l < m.layers; ++l)
+    {
+        const int row = m.rowOf (l);
+        for (int o = 0; o < 4 * m.H; ++o)
+            model.weights.insert (model.weights.end(), w + o * row, w + (o + 1) * row - 1);
+        for (int o = 0; o < 4 * m.H; ++o)
+            model.weights.push_back (w[(o + 1) * row - 1]);
+        model.weights.insert (model.weights.end(), (std::size_t) (2 * m.H), 0.0f);
+        w += 4 * m.H * row;
+    }
     for (int k = 0; k <= m.H; ++k)
-        model.weights.push_back ((float) (m.best[(std::size_t) (4 * m.H * m.row + k)] * m.scale));
+        model.weights.push_back ((float) (w[k] * m.scale));
     return model;
 }
 
@@ -296,19 +327,19 @@ bool LstmTrainer::run (double seconds, const std::atomic<bool>* stop, const std:
 
     const int most = std::max (1, (int) std::thread::hardware_concurrency());
     Team team (std::min (std::max (m.options.threads > 0 ? m.options.threads : std::min (most - 1, 4), 1), 32));
-    const int H = m.H, parameters = m.parameters();
+    const int parameters = m.parameters();
     std::vector<Impl::Stretch> learners ((std::size_t) team.size()), testers ((std::size_t) team.size());
     std::mt19937 random (m.options.seed + 1);
     const std::size_t last = m.x.size() - (std::size_t) T - 1;
     for (auto& s : learners)
     {
-        s.prepare (H, parameters);
+        s.prepare (m.H, m.layers, parameters);
         s.at.resize ((std::size_t) B);
         for (auto& p : s.at)
             p = random() % last;
     }
     for (auto& s : testers)
-        s.prepare (H, 0);
+        s.prepare (m.H, m.layers, 0);
 
     // The error counts against the power of the sound, plain and pre-emphasised.
     const float emphasis = LstmKernelJob().emphasis;
@@ -328,8 +359,11 @@ bool LstmTrainer::run (double seconds, const std::atomic<bool>* stop, const std:
 
     std::vector<float> g ((std::size_t) parameters), m1 (g.size(), 0.0f), m2 (g.size(), 0.0f);
     m.bestError = m.test (team, testers);
-    double nextTest = 1.0;
+    const int patience = std::max (5, (int) (0.1 * seconds));          // tests: jitter goes back under before that
+    int astray = 0, returns = 0;
+    float gentle = 1.0f;                        // of the step
     long steps = 0;
+    double nextTest = 1.0;
     double b1 = 1.0, b2 = 1.0;
     for (;;)
     {
@@ -343,16 +377,21 @@ bool LstmTrainer::run (double seconds, const std::atomic<bool>* stop, const std:
                 m.bestError = m.error;
                 m.best = m.w;
             }
-            else if (! (m.error < 1.0e8))           // it went away: from the best, more gently
+            // Gone astray, or to infinity: from the best again, more gently.
+            astray = m.error > m.bestError + 1.0 ? astray + 1 : 0;
+            if (astray >= patience || ! (m.error < 1.0e8))
             {
                 m.w = m.best;
                 std::fill (m1.begin(), m1.end(), 0.0f);
                 for (auto& s : learners)
                     for (int b = 0; b < B; ++b)
-                        s.clear (H, b);
+                        s.clear (b);
+                astray = 0;
+                ++returns;
+                gentle = std::max (0.5f * gentle, 0.05f);
             }
             if (tell)
-                tell ({ now, m.error, m.bestError, steps });
+                tell ({ now, m.error, m.bestError, steps, returns });
             nextTest = elapsed() + 1.0;
             if (over)
                 break;
@@ -374,7 +413,7 @@ bool LstmTrainer::run (double seconds, const std::atomic<bool>* stop, const std:
             s.job.weights = m.w.data();
             s.job.gradient = s.gradient.data();
             m.kernel (s.job);
-            s.carry (H);
+            s.carry();
         });
 
         std::fill (g.begin(), g.end(), 0.0f);
@@ -390,7 +429,7 @@ bool LstmTrainer::run (double seconds, const std::atomic<bool>* stop, const std:
             ++steps;
             const float clip = norm > 1.0 ? (float) (1.0 / norm) : 1.0f;
             const double through = std::min (elapsed() / std::max (seconds, 1.0e-3), 1.0);
-            const float step = m.options.rate * (float) (0.5 * (1.0 + std::cos (3.14159265358979 * through))) + 3.0e-5f;
+            const float step = gentle * m.options.rate * (float) (0.5 * (1.0 + std::cos (3.14159265358979 * through))) + 3.0e-5f;
             b1 *= 0.9;
             b2 *= 0.999;
             const float c1 = (float) (1.0 / (1.0 - b1)), c2 = (float) (1.0 / (1.0 - b2));
@@ -412,7 +451,7 @@ bool LstmTrainer::run (double seconds, const std::atomic<bool>* stop, const std:
                 if (p >= last || random() % 200 == 0 || ! std::isfinite (norm))
                 {
                     p = random() % last;
-                    s.clear (H, b);
+                    s.clear (b);
                 }
             }
     }
