@@ -67,6 +67,7 @@ BEGIN_JUCE_MODULE_DECLARATION
 #include <FxmeTools/midi/GridTransform.h>
 #include <FxmeTools/midi/StringSequencer.h>
 #include <FxmeTools/midi/SequencerEngine.h>
+#include <FxmeTools/midi/RhythmGenerator.h>
 #include <FxmeTools/midi/NoteDuration.h>
 #include <FxmeTools/midi/MidiTools.h>
 

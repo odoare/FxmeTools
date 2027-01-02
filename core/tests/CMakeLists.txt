@@ -244,3 +244,11 @@ target_compile_options(FxmeCoreSliceTests PRIVATE
     $<$<CXX_COMPILER_ID:MSVC>:/W4>
     $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-Wall -Wextra -Wconversion -Wshadow>)
 add_test(NAME FxmeCoreSliceTests COMMAND FxmeCoreSliceTests)
+
+# ── Random rhythms on a step grid: RhythmGenerator ─────────────────────────
+add_executable(FxmeCoreRhythmTests CoreRhythmTests.cpp)
+target_link_libraries(FxmeCoreRhythmTests PRIVATE FxmeCore)
+target_compile_options(FxmeCoreRhythmTests PRIVATE
+    $<$<CXX_COMPILER_ID:MSVC>:/W4>
+    $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-Wall -Wextra -Wconversion -Wshadow>)
+add_test(NAME FxmeCoreRhythmTests COMMAND FxmeCoreRhythmTests)

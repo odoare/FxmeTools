@@ -11,6 +11,12 @@ project after a break.
 
 ---
 
+## New: `midi/RhythmGenerator.h` (core) (2027-01-01)
+
+Additive, **no consumer action**. `fxme::generateRhythm (settings, numSteps, stepsPerBeat, rng)` draws blocks on a step grid: how much is covered,
+the lengths, how much the starts keep to the strong steps, and a pattern that repeats. Same seed, same rhythm. Test: `core/tests/CoreRhythmTests.cpp`.
+First user: Mango's lane generator, which **needs this revision or later: update its pin**.
+
 ## `PresetManager`: parameters missing from a preset can go to their defaults (2027-01-01)
 
 Additive, off by default. A preset saved before a parameter existed leaves that parameter where the user last left it
